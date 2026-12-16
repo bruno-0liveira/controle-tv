@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A TV Samsung responde HTTP puro (porta 8001) na rede local de casa.
+     Sem cleartext liberado, o Android bloquearia a identificação da TV
+     e a abertura de apps. O app só fala com IPs da rede local. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

@@ -1,9 +1,9 @@
 {
-  "apkUrl": "https://github.com/bruno-0liveira/controle-tv/releases/download/v3.5.1/controle-tv-bruno.apk",
-  "minVersionCode": 0,
-  "notes": "Propaganda detectada pela duração curta: comando oficial de pular enviado de verdade, mudo imediato e tentativa de acelerar a 10x.",
-  "sha256": "40ff5b23adcfac40361918d71d19b1199c7e7c9b08d38c164136ad316f0d4dd9",
-  "sizeBytes": 307782,
-  "versionCode": 26,
-  "versionName": "3.5.1"
+  "versionCode": 27,
+  "versionName": "3.6.0",
+  "apkUrl": "https://github.com/bruno-0liveira/controle-tv/releases/download/v3.6.0/controle-tv-bruno.apk",
+  "sha256": "5738f50f6e80b37f098d7f5ec08b8aae1d71f121c53b1ff69f0c979d04f8e079",
+  "sizeBytes": 311878,
+  "notes": "CastControl: novo nome do aplicativo (antes Controle TV do Bruno), refatoração de manutenibilidade e documentação completa. Instala por cima, sem perder dados.",
+  "minVersionCode": 0
 }

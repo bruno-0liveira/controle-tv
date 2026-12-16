@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ícone v1.7: navy corporativo, TV limpa com play azul e ondas cast. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#0A101F" android:pathData="M0,0h108v108h-108z"/>
+    <!-- TV -->
+    <path android:fillColor="#111A2E" android:strokeColor="#2563EB"
+        android:strokeWidth="3"
+        android:pathData="M18,28h72v44h-72z"/>
+    <!-- play -->
+    <path android:fillColor="#2563EB"
+        android:pathData="M47,40l18,10l-18,10z"/>
+    <!-- ondas cast no canto -->
+    <path android:fillColor="#22C55E"
+        android:pathData="M76,64a10,10 0 0,1 10,10h-4a6,6 0 0,0 -6,-6z"/>
+    <path android:fillColor="#22C55E"
+        android:pathData="M76,56a18,18 0 0,1 18,18h-4a14,14 0 0,0 -14,-14z"/>
+    <!-- base -->
+    <path android:fillColor="#94A3B8"
+        android:pathData="M44,76h20v5h-20zM34,83h40v4h-40z"/>
+</vector>

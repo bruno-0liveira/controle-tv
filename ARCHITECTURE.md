@@ -1,0 +1,231 @@
+# Arquitetura — CastControl (v3.6.0)
+
+App Android nativo em **Java puro, sem dependências e sem Gradle**
+(`android/build.sh`: aapt2 + javac + d8 + zipalign + apksigner).
+UI em Views programáticas (sem XML de layout), textos em pt-BR,
+código e nomes em inglês. Pacote base: `com.bruno.controletv`.
+
+## Novidades v3.6.0 — CastControl + refatoração
+
+- O aplicativo foi renomeado de **Controle TV do Bruno** para
+  **CastControl** (nome visível, `domain/AppInfo.NAME` como fonte
+  única). Pacote `com.bruno.controletv`, preferências
+  `controle_tv`, chave de assinatura e nome do arquivo do APK
+  (`controle-tv-bruno.apk`) foram mantidos para instalar por cima
+  sem perder dados e sem quebrar a fonte de atualização já
+  configurada.
+- Extrações da `MainActivity` (12431 → 12318 linhas), sem mudar
+  comportamento: `domain/Format` (datas/rótulos/máscara de IP),
+  `domain/DeviceSummary` (resumo de aparelhos/status Cast),
+  `update/UpdateText` (textos de atualização),
+  `ui/DiagnosticsText` (montagem do diagnóstico) e
+  `voice/VoiceErrorText` (erros do reconhecedor de voz).
+  Código morto removido: `otherResult()`.
+- Código-fonte e documentação publicados em
+  `github.com/bruno-0liveira/controle-tv`. Nunca vão para o
+  repositório: chave de assinatura, APKs (vão para a Release),
+  tokens e dados de rede reais.
+
+### Plano restante de refatoração (próximos passos)
+
+1. Extrair controladores de seção da `MainActivity` um por vez
+   (Configurações/Atualizações, depois Assistir/fila, depois
+   Controle Samsung e Chromecast), cada um recebendo estado por
+   parâmetro e devolvendo Views, com testes da lógica pura antes
+   de mover a parte de UI.
+2. Separar o estado de sessão (TV/Chromecast/voz) num objeto
+   próprio (`SessionState`) para as telas pararem de ler campos
+   soltos da Activity.
+3. Unificar os `StatusSink` por tela num único canal de status
+   com destino explícito.
+4. Meta: `MainActivity` abaixo de ~4 mil linhas, só coordenando
+   navegação e ciclo de vida.
+
+## Novidades v3.3.0
+
+- `ui/ScrollState`: rolagem (Y + âncora + linhas horizontais)
+  preservada por chave de tela entre re-renderizações; troca
+  de seção pela barra inferior reseta só aquela seção.
+- `catalog/ContinueWatching`, `profile/ProfileNews` +
+  `NewsReceiver` (alarme ~diário), `domain/Cinema` +
+  `data/SleepReceiver`, lembrete com aparelho/antecedência.
+- Segurança (`AUDIT.md`): `devices/CertPin` (pin TOFU
+  TV/Chromecast), `data/SecretStore` (AES-GCM/Keystore p/
+  token e chave TMDB), verificação de identidade do APK de
+  atualização, redirects desligados, fila de reenvio Cast.
+
+## Organização da interface (v3.1 — mapa final)
+
+- **Início (Home)**: só navegar/buscar/assistir no aparelho
+  selecionado. Identifica TV/Chromecast em paralelo (primeiro =
+  destaque; um só automático; os dois = seletor "Onde você quer
+  assistir?", escolha guardada; nenhum = atalho p/ Configurações).
+  Hub do selecionado: tocando agora, controles rápidos, apps,
+  YouTube+resultados+Minhas buscas, fila (se houver), catálogo
+  (Para você/novidades/sugeridos). Nada do outro aparelho, nada
+  de conexão/scanner.
+- **Assistir**: só listas — tocando agora mínimo, fila
+  (reordenar/remover/avanço automático), ★ favoritos, já
+  assistidos/histórico, resultados, Minhas buscas, recentes.
+  Progresso em todo o app: barra arrastável + Parar/Pausar/
+  Continuar (sem ±30s; voz de seek continua).
+- **Controle**: gerencia o sistema selecionado — Samsung remoto
+  completo (power/fonte/menu/D-pad/volume/canal/reprodução) +
+  apps/fechar os outros; Chromecast volume/progresso/liberar;
+  propagandas sempre visível (vigia).
+- **Configurações**: Aparelhos e rede (status, reconectar, WoL,
+  diagnóstico; scanner/pareamento/IP atrás do avançado ou sem
+  aparelho salvo), Perfil completo (nome, características
+  declaradas, relatórios, Seu estilo, listas, privacidade),
+  Atualizações, tema, lembretes, propagandas, Sobre e o
+  interruptor avançado (gerenciar apps TV, rotas de busca, TMDB,
+  fonte de atualização, diagnóstico).
+- **Primeira vez**: nome + gostos opcionais (pulável); instalação
+  existente migra sem interromper.
+- **Voz**: mic discreto 48dp; escuta gigante central (orb com
+  anéis por RMS, arcos orbitais, estados ouvindo/entendendo/
+  entendi/erro).
+
+## Organização anterior (v3.0)
+
+Quatro seções na navegação inferior — **Início · Assistir ·
+Controle · Configurações** — e dois modos:
+
+- **Simples (padrão)**: só o necessário.
+  - *Início*: seletor Automático/Samsung/Chromecast, aparelhos
+    salvos, "tocando agora" (só com sessão ativa), grade rápida
+    só com apps mapeados na TV/instalados no celular, microfone
+    flutuante. Scanner/IP manual só aparecem sem aparelho salvo
+    (primeiro uso).
+  - *Assistir*: YouTube (busca, lista sempre visível, Minhas
+    buscas) e catálogo dos streamings (novidades/Para você/
+    sugeridos). Barra de progresso só com sessão ativa.
+  - *Controle*: D-pad/volume/canal/ligar da Samsung ou
+    progresso/volume do Chromecast, pelo aparelho selecionado.
+    Cartão de propaganda só quando há anúncio ativo.
+  - *Configurações*: tema, Meu perfil/relatórios, lembretes,
+    interruptores de propagandas, Sobre e versões e o
+    interruptor **Configurações avançadas**.
+- **Avançado (interruptor em Configurações, guardado em
+  `advanced_settings`, desligado por padrão)**: revela, agrupado
+  em Configurações, scanner/rede e pareamento, gerenciar apps
+  da TV (instalar/desinstalar/fechar todos/teclado), grade
+  completa de apps, busca de filme/série com rotas/variantes,
+  chave TMDB, atualização, diagnóstico/exportar, dados do
+  perfil (pausar/apagar/reiniciar) e detalhes do vigia de
+  propaganda. Nada é removido: desligar só oculta.
+
+As regras de visibilidade são lógica pura em
+`domain/Settings.java` (testável na JVM): seções, normalização
+das seções antigas (`apps`→Início, `mais`→Configurações),
+scanner, propaganda, fila de instalação e controles por
+contexto.
+
+## Mapa de pacotes
+
+```
+android/src/com/bruno/controletv/
+├── ui/            MainActivity (coordenadora de telas/estado),
+│                  MicView (discreto), ListeningOrbView (orb
+│                  gigante), UiKit (tokens/ellipsis/tabular),
+│                  LayoutGrid (grid responsivo v3.4: escala
+│                  4/8dp, teto de conteúdo, colunas por
+│                  largura/fonte, tiles 2:3 e 16:9)
+├── domain/        AppInfo (nome/arquivo), Format, DeviceSummary,
+│                  Settings, DeviceContext, DeviceHome
+│                  (identificação/hub), UserName (onboarding),
+│                  PhoneApps, AppVersion, RetryPolicy
+├── update/        UpdateManifest, UpdatePolicy (throttle/
+│                  snooze/GitHub/SHA-256), UpdateClient
+│                  (HTTPS+download), UpdateInstaller,
+│                  UpdateFileProvider
+├── data/          App (crash report), Diag (diagnóstico sem
+│                  segredos), NetUtil, Reminders +
+│                  ReminderScheduler + ReminderReceiver
+├── devices/       Scanner (Wi-Fi/mDNS)
+│   ├── samsung/   SamsungProtocol, TvApps, WsClient, WsFrames
+│   └── cast/      CastProtocol, ChromecastClient,
+│                  PlaybackProgress
+├── voice/         VoiceCommands (parser pt-BR), VoiceUiState
+├── catalog/       Catalog, ContentSearch, YouTubePlay,
+│                  PlaybackQueue (fila), Favorites (★)
+├── profile/       Profile, Recommender, VideoHistory,
+│                  DeclaredPrefs (características do Perfil)
+├── ads/           AdGuard (máquina + vigia de propaganda)
+└── theme/         Theme (paletas claro/escuro, raios, contraste)
+android/tests/     TestMain.java (lógica pura na JVM)
+```
+
+Responsabilidade única por classe; a `MainActivity` é a única
+que conhece Android Views e o estado de sessão (TV/Chromecast/
+voz) — ela chama os pacotes de lógica e desenha o resultado.
+Regras que valem em todo o código:
+
+- **Nenhum I/O de rede na thread da UI** (foi o crash da v1.0).
+- Handlers blindados: exceção vira status/toast + Diagnóstico,
+  nunca fecha o app.
+- Diagnóstico **nunca** registra token de pareamento, chave
+  TMDB nem ids de sessão.
+- Dados do perfil e histórico ficam **só no celular**
+  (SharedPreferences `controle_tv`); chaves de preferência são
+  estáveis entre versões — instalar por cima preserva
+  pareamento, aparelhos, lembretes e históricos.
+- **Layout na régua do `LayoutGrid`** (v3.4): espaçamento
+  só da escala 4/8dp, página enquadrada com teto de 840dp,
+  colunas calculadas por largura/fonte (nunca grade fixa que
+  aperta em tela estreita/fonte grande), pôster 2:3 e
+  miniatura 16:9, título com reticências e número tabular.
+  Rotação/fonte redesenha sem recriar a Activity.
+- Sem contornar DRM/propaganda: streaming toca pelo app
+  oficial (Cast na mão do Bruno), anúncio só pelo comando
+  oficial `SKIP_AD` quando o receptor anuncia.
+
+## Fluxo de dados (exemplos)
+
+- **Voz**: microfone → `voice/VoiceCommands.parse` →
+  `MainActivity.handleVoiceText` roteia por contexto
+  (`domain/DeviceContext`) → `devices/samsung` (WebSocket/REST)
+  ou `devices/cast` (Cast v2/MDX+Lounge) ou `catalog`.
+- **Catálogo**: `catalog/Catalog` (TMDB com chave do Bruno ou
+  catálogo inicial) + `profile/Recommender` (Para você) →
+  tocar Assistir resolve o aparelho automático (primeiro
+  identificado na rede) → app oficial na TV ou no celular.
+- **Propaganda**: `devices/cast` expõe `breakStatus` (quando o
+  receptor anuncia) e o `MEDIA_STATUS` cru → `ads/AdGuard`
+  decide: anúncio anunciado OU heurística da duração curta
+  (v3.5.0, `HeuristicDetector`: principal longo → segmento
+  curto sem seek) → silenciar/tentar `SKIP_AD`/acelerar pelos
+  comandos oficiais → UI no cartão (Controle/Configurações).
+
+## Como adicionar uma função
+
+1. Lógica pura primeiro, no pacote do assunto (ou novo pacote
+   irmão), com Javadoc na classe pública e testes em
+   `android/tests/TestMain.java`.
+2. Tela/entrada na `MainActivity` respeitando o modo: função
+   do dia a dia entra no simples; configuração/ferramenta
+   entra nos grupos avançados de Configurações
+   (`advancedSettingsGroups`) e some com o modo desligado.
+3. Visibilidade contextual via `domain/Settings` (nada de
+   botão morto: sem sessão/aparelho, o cartão não aparece).
+4. Versão: subir `versionName`/`versionCode` (manifesto +
+   `domain/AppVersion`), entrada no changelog do app, linha
+   em `VERSIONS.md`, seção no README e APK preservado como
+   `controle-tv-bruno-vX.Y.Z.apk` (mesma chave debug, instala
+   por cima).
+
+## Build e testes
+
+```bash
+export JAVA_HOME=~/workspace/toolchains/jdk17
+export PATH=$JAVA_HOME/bin:$PATH
+cd android && bash build.sh          # gera ../controle-tv-bruno.apk
+
+# Testes da lógica pura (JVM):
+mkdir -p /tmp/testclasses
+(find src -name '*.java'; echo tests/TestMain.java) > /tmp/srcs.txt
+javac --release 11 -encoding UTF-8 \
+  -cp ~/workspace/toolchains/android-sdk/platforms/android-34/android.jar \
+  -d /tmp/testclasses @/tmp/srcs.txt
+java -cp /tmp/testclasses TestMain
+```

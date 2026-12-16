@@ -1,0 +1,14 @@
+# NUNCA publique a chave de assinatura: quem tiver ela assina
+# APK que instala por cima do app e herda os dados/permissões.
+*.keystore
+*.jks
+# APKs vao para a Release do GitHub, nao para o git.
+*.apk
+*.idsig
+# Saidas de build
+android/build/
+build/
+*.class
+# Registros locais de sincronizacao/publicacao
+*.muse-github-snapshot-sync.json
+*.muse-github-snapshot-sync.json.tmp-*
