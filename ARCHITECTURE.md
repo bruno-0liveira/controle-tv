@@ -1,9 +1,68 @@
-# Arquitetura — CastControl (v3.8.0)
+# Arquitetura — CastControl (v3.9.0)
 
 App Android nativo em **Java puro, sem dependências e sem Gradle**
 (`android/build.sh`: aapt2 + javac + d8 + zipalign + apksigner).
 UI em Views programáticas (sem XML de layout), textos em pt-BR,
 código e nomes em inglês. Pacote base: `com.bruno.controletv`.
+
+## Novidades v3.9.0 — desduplicação, Tocando na TV, pareamento, Organizar
+
+- **Desduplicação**: Início (aparelhos/seleção/resumo de
+  uma linha/apps/busca filme-série/YouTube/catálogo),
+  Controle (todos os controles do selecionado), Assistir
+  (listas guardadas), Configurações (ajustes). Saíram
+  controles rápidos e progresso inteiro do Início,
+  progresso/resultados do Assistir, seletor de aparelho do
+  Controle/Apps (Automático virou interruptor em
+  Aparelhos e rede), propagandas inteiras do Controle
+  Chromecast (atalho), fechar/liberar de Apps/Config.
+  Nenhuma função removida; mapa em FEATURES.md.
+- **Tocando na TV** (`devices/samsung/TvNowPlaying` +
+  `DlnaClient`, lógica pura testada): polling leve no
+  Controle Samsung dos appIds conhecidos
+  (`GET :8001/api/v2/applications/<id>`, visible manda,
+  rodando depois; sequencial, para no visível, ~5s, só
+  com a tela aberta). Reprodução por teclas
+  KEY_PLAY/KEY_PAUSE/KEY_FF/KEY_REWIND/KEY_STOP com
+  toggle pelo estado conhecido (DLNA ou último comando).
+  Posição: API local não expõe dentro de
+  Netflix/Prime/HBO/YouTube (pesquisa samsungtvws/
+  samsungctl); barra real arrastável só se o DLNA/UPnP da
+  TV (`:9197/dmr`, AVTransport GetPositionInfo/Seek
+  REL_TIME) responder com duração válida — senão
+  indeterminada honesta. Resumo de uma linha no Início.
+  Voz: "pausa a TV"/"continua"/"avança"/"retrocede"/
+  "volta o vídeo" (Samsung = teclas FF/REW).
+- **Pareamento permanente** (`devices/samsung/Pairing` +
+  `data/PairingStore`): causa provável dos pedidos
+  repetidos — nome do cliente derivava do nome visível
+  (renomeação v3.6.0 fez a TV tratar como aparelho novo),
+  conexão era refeita a cada visita ao Início/Controle,
+  token por MAC sem normalização de caixa e
+  lembretes/sleep liam só `token_<ip>`. Correção: nome
+  FIXO `CastControl`, token MAC normalizado + espelho IP
+  (+ grafia antiga) lido/regravado em todo caminho,
+  conexão pareada mantida ao voltar ao Início e ao
+  reabrir o Controle da mesma TV, token só apagado se a
+  TV recusar explicitamente (repareia uma vez), ajuda no
+  app (Notificação de acesso "Primeira vez apenas" +
+  Ligar com dispositivo móvel p/ Wake-on-LAN).
+  Diagnóstico: token salvo/fonte/cliente/desfecho, sem
+  valor.
+- **Organizar minha TV + Otimizar TV**
+  (`devices/samsung/OrganizeTv`/`OptimizeTv`): marcas
+  ★/remover/ocultar persistidas, plano e fila guiada
+  (remover baixado com guia+teclas+sondagem 404 confirma
+  sumiu; pré-instalado provável só atalho da Home;
+  instalar favorito pela loja PUT+confirmação na TV+
+  sondagem 200, 404 marca indisponível e avança), fechar
+  abertos não usados (exceto favorito/tocando), grade só
+  favoritos com Mostrar todos. Jellyfin no
+  catálogo/instalação/voz (appId relatado 3202007021208;
+  servidor em outro aparelho, porta 8096). Otimizar:
+  checklist guiado com rotas/teclas e progresso
+  persistido; configuração da TV não é alterável por
+  comando. 475 testes JVM (34 novos).
 
 ## Novidades v3.8.0 — lista de aparelhos no Início
 

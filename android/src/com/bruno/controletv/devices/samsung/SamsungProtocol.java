@@ -1,6 +1,5 @@
 package com.bruno.controletv.devices.samsung;
 
-import com.bruno.controletv.domain.AppInfo;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -12,7 +11,9 @@ import java.util.Base64;
 public final class SamsungProtocol {
     private SamsungProtocol() {}
 
-    public static final String CLIENT_NAME = AppInfo.NAME;
+    /** Nome fixo p/ sempre (v3.9.0): mudar o nome faz a TV
+     * pedir autorização de novo. Ver Pairing. */
+    public static final String CLIENT_NAME = Pairing.CLIENT_NAME;
 
     public static String remotePath(String token) {
         String name = Base64.getEncoder()

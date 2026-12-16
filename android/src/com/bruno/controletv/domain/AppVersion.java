@@ -34,8 +34,8 @@ import java.util.regex.Pattern;
 public final class AppVersion {
     private AppVersion() {}
 
-    public static final String VERSION_NAME = "3.8.0";
-    public static final int VERSION_CODE = 29;
+    public static final String VERSION_NAME = "3.9.0";
+    public static final int VERSION_CODE = 30;
     /** Data da entrega desta versão (AAAA-MM-DD). */
     public static final String BUILD_DATE = "2026-12-16";
 
@@ -62,6 +62,26 @@ public final class AppVersion {
     private static final List<Entry> CHANGELOG = new ArrayList<>();
     static {
         // Mais nova primeiro. Datas = dia da entrega ao Bruno.
+        CHANGELOG.add(new Entry("3.9.0", 30, "2026-12-16",
+                "Reorganização sem duplicatas: Início = "
+                + "aparelhos + navegar/assistir; Controle = "
+                + "todos os controles; Assistir = suas "
+                + "listas; Configurações = ajustes. Novo "
+                + "cartão Tocando na TV no Controle Samsung: "
+                + "identifica o aplicativo aberto (Netflix/"
+                + "Prime/HBO/YouTube) e pausar/avançar/"
+                + "voltar/parar funcionam; a barra só mostra "
+                + "posição quando a TV informa (DLNA) — "
+                + "senão avisa com honestidade. Pareamento "
+                + "permanente: nome fixo e token guardado "
+                + "por TV, sem pedir autorização toda vez "
+                + "(ajuda em Configurações → Aparelhos e "
+                + "rede). Organizar minha TV + Otimizar TV: "
+                + "marcar o que usa, remover baixados com "
+                + "guia e confirmação, tirar atalho de "
+                + "pré-instalado, instalar favoritos pela "
+                + "loja (inclui Jellyfin) e checklist de "
+                + "otimização guiado."));
         CHANGELOG.add(new Entry("3.8.0", 29, "2026-12-16",
                 "Lista de aparelhos no Início: a busca "
                 + "automática (e o botão \"Buscar "

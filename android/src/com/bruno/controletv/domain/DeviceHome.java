@@ -121,15 +121,16 @@ public final class DeviceHome {
 
     /** Blocos do Início-hub (v3.1: só o aparelho selecionado). */
     public enum HomeSection {
-        HERO, CHOOSER, NOW_PLAYING, QUICK_CONTROLS, APPS,
-        YOUTUBE, HISTORY, CATALOG, EMPTY_STATE, SCANNER
+        HERO, CHOOSER, NOW_PLAYING, APPS,
+        YOUTUBE, CATALOG, EMPTY_STATE, SCANNER
     }
 
     /**
-     * O que o Início mostra para a decisão atual: aparelho em
-     * destaque (+ seletor se os dois), e só as funções/conteúdo
-     * dele — controles rápidos, apps, YouTube, minhas buscas e
-     * catálogo navegáveis já na Home. Nada do outro aparelho.
+     * O que o Início mostra para a decisão atual (v3.9.0,
+     * desduplicação): lista de aparelhos/seleção, resumo de
+     * uma linha do que está tocando (leva ao Controle), apps
+     * do selecionado, busca YouTube e catálogo. Controles
+     * moram só no Controle; listas guardadas, só no Assistir.
      * Sem aparelho: estado vazio (+ scanner no primeiro uso ou
      * avançado). Procurando: só o aviso de procura.
      */
@@ -151,17 +152,15 @@ public final class DeviceHome {
         out.add(HomeSection.HERO);
         if (decision.showChooser) out.add(HomeSection.CHOOSER);
         if (nowPlaying) out.add(HomeSection.NOW_PLAYING);
-        out.add(HomeSection.QUICK_CONTROLS);
         out.add(HomeSection.APPS);
         out.add(HomeSection.YOUTUBE);
-        out.add(HomeSection.HISTORY);
         out.add(HomeSection.CATALOG);
         if (showScanner) out.add(HomeSection.SCANNER);
         return out;
     }
 
-    /** Controles rápidos são da TV (senão, do Chromecast). */
-    public static boolean samsungQuickControls(Decision d) {
+    /** O selecionado é a TV Samsung (senão, Chromecast). */
+    public static boolean samsungSelected(Decision d) {
         return d != null && d.selected == Device.SAMSUNG;
     }
 

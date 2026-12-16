@@ -4,6 +4,51 @@ Registro das versões até a v3.5.1, quando o aplicativo se chamava **Controle T
 
 ---
 
+## v3.9.0 — desduplicação, Tocando na TV, pareamento permanente, Organizar/Otimizar
+
+- **Desduplicação** (Bruno: "muitas funções duplicadas,
+  tanto no controle quanto no início"): Início =
+  aparelhos/selecionar/navegar-assistir (resumo de uma
+  linha do tocando agora); Controle = todos os controles;
+  Assistir = listas guardadas; Configurações = ajustes.
+  Lista completa do que saiu de onde em FEATURES.md.
+  Nenhuma função removida.
+- **Tocando na TV** no Controle Samsung: identifica o
+  aplicativo aberto (REST visible/running dos appIds
+  conhecidos), pausar/continuar/avançar/voltar/parar por
+  teclas do controle, voz pt-BR ("pausa a TV", "avança",
+  "retrocede"). Barra real arrastável só com posição
+  informada pela TV via DLNA/UPnP AVTransport; em
+  Netflix/Prime/HBO/YouTube a Samsung não expõe posição
+  pela rede local → barra indeterminada com aviso honesto.
+- **Pareamento permanente**: nome do cliente fixo
+  `CastControl` (não deriva mais do nome visível — a
+  renomeação da v3.6.0 fez a TV pedir de novo), token por
+  MAC normalizado + espelho IP reutilizado em toda
+  conexão (controle, lembretes, sleep, pós-Wake-on-LAN),
+  conexão mantida ao voltar ao Início, token recusado
+  repareia uma vez. Ajuda no app: Notificação de acesso
+  "Primeira vez apenas" + manter CastControl permitido +
+  "Ligar com dispositivo móvel" (Wake-on-LAN).
+- **Organizar minha TV**: marcar ★ uso/remover/ocultar,
+  fila guiada com teclas pelo celular e confirmação por
+  sondagem (baixado excluído pelo menu da TV confirma
+  sumiu; pré-instalado só atalho da Home — não desinstala;
+  instalar favorito pela loja confirma na TV; 404 marca
+  indisponível e avança), fechar abertos não usados,
+  grade só favoritos/Mostrar todos. **Jellyfin** incluído
+  (appId relatado 3202007021208, Tizen 6+, pode variar
+  por região; precisa servidor Jellyfin em outro aparelho
+  da rede, `http://IP-do-servidor:8096`; voz "abrir
+  Jellyfin").
+- **Otimizar TV**: checklist guiado (software, Smart Hub
+  automático, atalhos, recomendações/anúncios, imagem,
+  energia/sensor, cache, reiniciar) abrindo a tela certa
+  na TV com teclas pelo celular, feito/pular persistido;
+  sem prometer alterar configuração por comando.
+- 475 testes JVM (34 novos). `update.json` v3.9.0 na
+  main; falta a Release manual v3.9.0 com o APK.
+
 ## v3.8.0 — lista de aparelhos no início, usuário seleciona
 
 - Pedido do Bruno: "Refatore para exibir no início a lista

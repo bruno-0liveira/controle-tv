@@ -106,6 +106,12 @@ public final class SecretStore {
         prefs.edit().putString(key, wrap(value)).apply();
     }
 
+    /** Há segredo guardado (mesmo se não der p/ decifrar)? */
+    public static boolean has(SharedPreferences prefs, String key) {
+        String stored = prefs.getString(key, null);
+        return stored != null && !stored.isEmpty();
+    }
+
     public static void remove(SharedPreferences prefs, String key) {
         prefs.edit().remove(key).apply();
     }

@@ -110,6 +110,8 @@ public final class VoiceCommands {
                 "apple tv", "apple", "eipou"));
         APPS.add(new AppAlias("DAZN", "3201806016390", "dazn", "dazon"));
         APPS.add(new AppAlias("Plex", "3201512006963", "plex"));
+        APPS.add(new AppAlias("Jellyfin", TvApps.JELLYFIN_ID,
+                "jellyfin", "jeli fin", "jelifin"));
         APPS.add(new AppAlias("Deezer", "121299000101", "deezer", "dizer"));
         APPS.add(new AppAlias("Telecine", "3201604009182", "telecine"));
         APPS.add(new AppAlias("Discovery+", "3201803015944",
@@ -556,9 +558,15 @@ public final class VoiceCommands {
                 "adianta", "pular", "pula", "empurrar", "empurra");
         boolean back = has(n, "voltar", "volta", "retroceder",
                 "retrocede", "atrasar", "atrasa");
+        // v3.9.0: "retrocede"/"volta o vídeo" sozinhos já são
+        // seek p/ trás; "volta" puro continua tecla Voltar.
+        boolean backAlone = has(n, "retroceder", "retrocede",
+                "atrasar", "atrasa", "volta o video",
+                "voltar o video", "volta o filme",
+                "voltar o filme", "volta a tv", "voltar a tv");
         if ((forward || back) && (has(n, "segundo", "segundos",
                 "minuto", "minutos") || seekSeconds(n) > 0
-                || forward)) {
+                || forward || backAlone)) {
             int secs = seekSeconds(n);
             if (secs <= 0) secs = 30;
             int signed = forward ? secs : -secs;
@@ -881,6 +889,29 @@ public final class VoiceCommands {
             if (num > 0) {
                 return new Command(Type.CHANNEL_NUMBER, null, null, null,
                         1, num, null, "ir para o canal " + num);
+            }
+        }
+
+        // Reprodução com alvo explícito (v3.9.0): "pausa a
+        // TV", "continua o filme", "para o vídeo" — a tecla
+        // pura abaixo só aceita a frase exata.
+        if (app == null && has(n, "tv", "video", "filme",
+                "televisao")) {
+            if (has(n, "pausar", "pausa", "pause")) {
+                return new Command(Type.KEY, null, null,
+                        "KEY_PAUSE", 1, -1, null,
+                        "pausar na TV");
+            }
+            if (has(n, "continuar", "continua", "play",
+                    "reproduzir", "tocar")) {
+                return new Command(Type.KEY, null, null,
+                        "KEY_PLAY", 1, -1, null,
+                        "continuar na TV");
+            }
+            if (has(n, "parar", "para")) {
+                return new Command(Type.KEY, null, null,
+                        "KEY_STOP", 1, -1, null,
+                        "parar na TV");
             }
         }
 

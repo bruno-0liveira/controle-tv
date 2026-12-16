@@ -1,8 +1,8 @@
 {
-  "versionCode": 29,
-  "versionName": "3.8.0",
-  "apkUrl": "https://github.com/bruno-0liveira/controle-tv/releases/download/v3.8.0/controle-tv-bruno.apk",
-  "sha256": "3e3aa9d7a92cc44195e38c655bba3fe0ab842737f6cb855c0a20a9a3d6ffcfa6",
-  "sizeBytes": 328262,
-  "notes": "Lista de aparelhos no Início: a busca automática exibe todas as TVs Samsung e Chromecasts encontrados na rede e você toca num item para selecionar onde assistir. Seleção guardada, um só aparelho disponível seleciona sozinho, aparelho salvo que não respondeu continua na lista como indisponível (TV pode ser ligada por Wake-on-LAN dali) e segunda TV/Chromecast entra sem apagar pareamento do primeiro. Instala por cima, sem perder dados."
+  "versionCode": 30,
+  "versionName": "3.9.0",
+  "apkUrl": "https://github.com/bruno-0liveira/controle-tv/releases/download/v3.9.0/controle-tv-bruno.apk",
+  "sha256": "214c2f68c4d9706cac0ac56b0e07be4154b49ccdfdaafffd181e21bf2501573e",
+  "sizeBytes": 352838,
+  "notes": "Reorganização sem duplicatas (Início=aparelhos+navegar/assistir, Controle=todos os controles, Assistir=listas, Configurações=ajustes), cartão Tocando na TV no Controle Samsung (identifica Netflix/Prime/HBO/YouTube aberto, pausar/avançar/voltar; barra só com posição real via DLNA, senão indeterminada honesta), pareamento permanente (nome fixo CastControl, token por TV reutilizado, ajuda p/ autorizar uma vez + Wake-on-LAN), Organizar minha TV + Otimizar TV (marcar uso/remover/ocultar, exclusão guiada confirmada por sondagem, atalho de pré-instalado, instalar favoritos pela loja incluindo Jellyfin, checklist de otimização). Instala por cima, sem perder dados."
 }

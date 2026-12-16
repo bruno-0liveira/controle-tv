@@ -35,6 +35,48 @@ Chromecast. Java puro, sem dependências e sem Gradle.
   primeira (cada TV guarda o seu token/pin), e se o IP de um
   conhecido mudar, o cadastro acompanha. Dá para desligar a
   busca automática nas configurações avançadas.
+- **Sem duplicatas** (v3.9.0): Início = aparelhos +
+  navegar/assistir; Controle = todos os controles;
+  Assistir = listas guardadas; Configurações = ajustes.
+- **Tocando na TV** (v3.9.0, Controle Samsung): identifica
+  o aplicativo aberto na TV (Netflix, Prime Video, HBO
+  Max, YouTube…) e pausar/continuar/avançar/voltar/parar
+  funcionam como no controle físico. A barra só mostra a
+  posição quando a TV a informa (renderizador DLNA);
+  dentro dos aplicativos de streaming a Samsung não expõe
+  posição/duração pela rede local, então a barra fica
+  indeterminada com aviso honesto — posição nunca é
+  inventada.
+- **Pareamento permanente** (v3.9.0): nome do cliente fixo
+  (`CastControl`) e token guardado por TV (MAC + espelho
+  IP) reutilizado em toda conexão, inclusive depois de
+  Wake-on-LAN. Se a TV ainda pedir permissão toda vez, é o
+  ajuste dela: Configurações → Geral → Gerenciador de
+  dispositivos externos → Gerenciador de conexão de
+  dispositivos → Notificação de acesso em "Primeira vez
+  apenas" (não "Sempre"), mantendo o CastControl nos
+  permitidos; e "Ligar com dispositivo móvel" em
+  Configurações → Geral → Rede → Configurações de rede
+  especialista para o Wake-on-LAN (nomes variam por
+  modelo/firmware; ajuda completa em Configurações →
+  Aparelhos e rede).
+- **Organizar minha TV + Otimizar TV** (v3.9.0,
+  Configurações avançadas → Aplicativos da TV): marque o
+  que usa (★), remover ou ocultar; fila guiada um por um
+  com teclas pelo celular e confirmação por sondagem —
+  aplicativo baixado sai pelo menu da TV, pré-instalado
+  só perde o atalho da Home (a Samsung não permite
+  desinstalar de fábrica), favorito que falta instala
+  pela página da loja com confirmação na TV. Inclui
+  **Jellyfin** (appId relatado `3202007021208`, cliente
+  oficial Tizen 6+; disponibilidade varia por região —
+  404 = buscar manualmente na loja; precisa de servidor
+  Jellyfin rodando em outro aparelho da rede, endereço
+  `http://IP-do-servidor:8096` digitado no cliente da TV;
+  a TV é só o cliente). Checklist Otimizar TV guia
+  atualização, Smart Hub automático, atalhos,
+  recomendações/anúncios, imagem, energia e cache na tela
+  da TV — configuração da TV não é alterável por comando.
 - **Contexto do aparelho**: com a TV selecionada, Netflix/HBO
   Max/Prime Video/YouTube abrem na TV; com o Chromecast, abrem no
   aplicativo do celular para transmitir (Cast).

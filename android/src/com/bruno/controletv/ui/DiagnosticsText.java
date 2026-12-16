@@ -28,6 +28,12 @@ public final class DiagnosticsText {
         public boolean wsPaired;
         public boolean wsConnecting;
         public boolean tokenSaved;
+        /** v3.9.0: fonte do token (MAC/IP/nenhum), sem valor. */
+        public String tokenSource;
+        public String clientName;
+        public String pairingOutcome;
+        /** v3.9.0: Tocando na TV (app/fonte/comando). */
+        public String tvNowPlaying;
         public String castName;
         public String castIp;
         public boolean castConnected;
@@ -68,6 +74,15 @@ public final class DiagnosticsText {
           .append(" (pareamento guardado=").append(s.tokenSaved)
           .append("; pareado=false = só não está conectada agora, "
                   + "o pareamento não se perdeu)\n");
+        sb.append("  pareamento: token salvo=")
+          .append(s.tokenSaved)
+          .append(" fonte=").append(s.tokenSource)
+          .append(" cliente=").append(s.clientName)
+          .append(" última conexão=")
+          .append(s.pairingOutcome).append('\n');
+        if (s.tvNowPlaying != null) {
+            sb.append("  ").append(s.tvNowPlaying).append('\n');
+        }
         sb.append("Chromecast: ").append(s.castName)
           .append(" ip=").append(Format.maskIp(s.castIp))
           .append(" conectado=").append(s.castConnected)

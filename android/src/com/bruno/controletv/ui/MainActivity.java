@@ -19,7 +19,12 @@ import com.bruno.controletv.devices.Scanner;
 import com.bruno.controletv.devices.cast.CastProtocol;
 import com.bruno.controletv.devices.cast.ChromecastClient;
 import com.bruno.controletv.devices.cast.PlaybackProgress;
+import com.bruno.controletv.devices.samsung.DlnaClient;
+import com.bruno.controletv.devices.samsung.OptimizeTv;
+import com.bruno.controletv.devices.samsung.OrganizeTv;
+import com.bruno.controletv.devices.samsung.Pairing;
 import com.bruno.controletv.devices.samsung.SamsungProtocol;
+import com.bruno.controletv.devices.samsung.TvNowPlaying;
 import com.bruno.controletv.devices.samsung.TvApps;
 import com.bruno.controletv.devices.samsung.WsClient;
 import com.bruno.controletv.domain.AppInfo;
@@ -503,6 +508,42 @@ public class MainActivity extends Activity {
     private TextView sleepStatusView;
     private String pendingCatalogTitle;
     private String pendingCatalogService;
+    // v3.9.0: "Tocando na TV" Samsung (Controle) + pareamento
+    // permanente. Estado conhecido, nunca inventado: aplicativo
+    // detectado via REST visible/running; posição só via DLNA.
+    private TvNowPlaying.Detection tvDetection;
+    private TvNowPlaying.PlayState tvPlayState =
+            TvNowPlaying.PlayState.UNKNOWN;
+    private TvNowPlaying.PositionSource tvPositionSource =
+            TvNowPlaying.PositionSource.NONE;
+    private double tvPositionSec = -1;
+    private double tvDurationSec = -1;
+    private long tvPositionAtMs;
+    private String tvLastCommand;
+    private long tvNowPlayingProbeAtMs;
+    private boolean tvNowPlayingProbing;
+    private boolean tvNowPlayingTickerStarted;
+    private TextView tvNowPlayingTitle;
+    private TextView tvNowPlayingNote;
+    private TextView tvNowPlayingTime;
+    private SeekBar tvNowPlayingBar;
+    private ProgressBar tvNowPlayingIndeterminate;
+    private Button tvToggleBtn;
+    private boolean tvBarDragging;
+    private String dlnaControlUrl;
+    private String dlnaControlIp;
+    private long dlnaCheckedAtMs;
+    private TextView homeNowPlayingView;
+    // Pareamento: fonte do token e desfecho da última conexão
+    // (diagnóstico sem expor o token).
+    private String lastTokenSource = "nenhum";
+    private String lastPairingOutcome = "ainda não conectou";
+    private boolean pairingRetriedWithoutToken;
+    // v3.9.0: Organizar minha TV (fila guiada).
+    private OrganizeTv.Queue organizeQueue;
+    private boolean organizePolling;
+    private String lastOrganizeStatus = "";
+    private int lastOrganizeStatusColor = MUT;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -1913,8 +1954,13 @@ public class MainActivity extends Activity {
         onManageScreen = false;
         if (!themeRerender) {
             cancelAppsRequest();
-            cancelPendingRetries();
-            disconnectWs();
+            // v3.9.0: NÃO desconectar da TV ao voltar ao
+            // Início. Reconectar a cada visita fazia a TV
+            // pedir autorização de novo (principalmente com
+            // "Notificação de acesso: Sempre"); a conexão
+            // pareada fica viva enquanto o app está aberto e
+            // o Controle reabre instantâneo. Trocar de TV ou
+            // fechar o app continua desconectando.
         }
         LinearLayout root = column();
         root.addView(screenHeader(UserName.greeting(userName),
@@ -2119,6 +2165,56 @@ public class MainActivity extends Activity {
                 }).show();
     }
 
+    /** Ajuda: autorizar uma vez só + Wake-on-LAN (v3.9.0). */
+    private LinearLayout pairingHelpCard() {
+        LinearLayout card = card();
+        card.addView(sectionLabel(Pairing.HELP_TITLE));
+        card.addView(text(Pairing.HELP_TEXT, 13, TXT, false));
+        card.addView(text("Estado aqui: token guardado="
+                + (tokenSavedForActiveTv() ? "sim" : "não")
+                + " (fonte: " + lastTokenSource + "), nome do"
+                + " cliente=" + Pairing.CLIENT_NAME
+                + ", última conexão: " + lastPairingOutcome
+                + ".", 13, MUT, false));
+        return card;
+    }
+
+    private boolean tokenSavedForActiveTv() {
+        String macKey = Pairing.macKey(tvMac);
+        String ipKey = Pairing.ipKey(tvIp);
+        return (macKey != null && SecretStore.has(prefs, macKey))
+                || (ipKey != null
+                        && SecretStore.has(prefs, ipKey));
+    }
+
+    /**
+     * Regrava o token conhecido nas chaves que faltarem
+     * (MAC normalizado + espelho IP): pareou uma vez, fica
+     * guardado dos dois jeitos p/ toda conexão futura.
+     */
+    private void backfillTokenKeys() {
+        try {
+            String macKey = Pairing.macKey(tvMac);
+            String legacyKey = Pairing.legacyMacKey(tvMac);
+            String ipKey = Pairing.ipKey(tvIp);
+            Pairing.Choice choice = Pairing.choose(
+                    macKey == null ? null
+                            : SecretStore.get(prefs, macKey),
+                    ipKey == null ? null
+                            : SecretStore.get(prefs, ipKey),
+                    legacyKey == null ? null
+                            : SecretStore.get(prefs, legacyKey));
+            if (!choice.hasToken()) return;
+            for (String key : Pairing.writeKeys(tvMac, tvIp)) {
+                if (!SecretStore.has(prefs, key)) {
+                    SecretStore.put(prefs, key, choice.token);
+                }
+            }
+        } catch (Throwable e) {
+            Diag.logError("ws", "regravar token falhou", e);
+        }
+    }
+
     private LinearLayout devicesNetworkCard() {
         LinearLayout card = card();
         card.addView(sectionLabel("Aparelhos e rede"));
@@ -2147,6 +2243,30 @@ public class MainActivity extends Activity {
                 navBtn("🗑️ Esquecer TV", this::confirmForgetTv),
                 navBtn("🗑️ Esquecer Chromecast",
                         this::confirmForgetCast)));
+        // v3.9.0: modo Automático (antes no seletor duplicado
+        // do Controle/Apps) mora aqui; selecionar aparelho
+        // continua sendo tocar na lista do Início.
+        Button autoToggle = button(autoMode
+                ? "✨ Aparelho automático: ligado"
+                        + " (primeiro que identificar)"
+                : "✨ Aparelho automático: desligado"
+                        + " (vale o selecionado no Início)",
+                autoMode ? ACC : BTN);
+        LinearLayout.LayoutParams autoLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        autoLp.bottomMargin = dp(LayoutGrid.GRID_GAP_DP);
+        autoToggle.setLayoutParams(autoLp);
+        autoToggle.setOnClickListener(v -> {
+            vibrate();
+            setAutoMode(!autoMode);
+            Diag.log("contexto", "aparelho automático="
+                    + autoMode);
+            showSettingsScreen();
+        });
+        card.addView(autoToggle);
+        card.addView(pairingHelpCard());
         boolean showScanner = Settings.showScanner(
                 advancedSettings, tvIp != null || castIp != null);
         if (showScanner) {
@@ -3387,103 +3507,109 @@ public class MainActivity extends Activity {
      * tocando agora, controles rápidos, apps, YouTube, minhas
      * buscas, fila (se houver) e catálogo, tudo tocável aqui.
      */
+    /**
+     * Início (v3.9.0, desduplicação pedida pelo Bruno): lista
+     * de aparelhos + selecionar (hero) e navegar/assistir —
+     * resumo de uma linha do que está tocando (leva ao
+     * Controle), aplicativos do selecionado, busca de
+     * filme/série, YouTube (busca+resultados) e catálogo.
+     * Controles (volume/canal/power/progresso/cinema) moram
+     * só no Controle; listas guardadas (continuar/fila/
+     * favoritos/já assistidos/minhas buscas), só no Assistir.
+     */
     private void buildHomeHub(DeviceHome.Decision decision) {
         if (homeHubView == null) return;
         // Sonda assíncrona redesenha o hub: fileiras do
         // catálogo ficam onde o Bruno deixou (v3.2.1).
         List<Integer> rowXs = horizontalXs(homeHubView);
         homeHubView.removeAllViews();
-        boolean nowPlaying = castPlayingTitle() != null
+        boolean castPlaying = castPlayingTitle() != null
                 && decision.selected
                         == DeviceHome.Device.CHROMECAST;
+        boolean tvPlaying = tvDetection != null
+                && tvDetection.hasApp()
+                && decision.selected
+                        == DeviceHome.Device.SAMSUNG;
         java.util.List<DeviceHome.HomeSection> sections =
-                DeviceHome.visibleSections(decision, nowPlaying,
-                        false);
-        if (!sections.contains(
-                DeviceHome.HomeSection.QUICK_CONTROLS)) {
+                DeviceHome.visibleSections(decision,
+                        castPlaying || tvPlaying, false);
+        if (!sections.contains(DeviceHome.HomeSection.APPS)) {
             return;
         }
         StatusSink sink = this::setHomeStatus;
         if (sections.contains(
                 DeviceHome.HomeSection.NOW_PLAYING)) {
-            homeHubView.addView(castProgressCard(sink, false));
+            homeHubView.addView(nowPlayingSummaryCard(
+                    castPlaying));
+        } else if (decision.selected
+                == DeviceHome.Device.SAMSUNG && tvIp != null) {
+            // Resumo ainda desconhecido: uma sondagem leve
+            // (no máximo a cada 30s) p/ a linha aparecer sem
+            // abrir o Controle. Sem cartão duplicado.
+            maybeProbeTvNowPlaying(false);
         }
-        homeHubView.addView(homeQuickControls(decision, sink));
-        if (!continueItems.isEmpty()) {
-            homeHubView.addView(continueCard(sink));
-        }
-        homeHubView.addView(cinemaCard(sink));
         // Apps só do contexto selecionado.
         java.util.List<DeviceContext.Service> apps =
                 new ArrayList<>();
+        OrganizeTv.Marks organizeMarks = organizeMarks();
+        boolean showAllApps = prefs.getBoolean(
+                OrganizeTv.KEY_SHOW_ALL, false);
         for (DeviceContext.Service svc : unifiedServices()) {
-            boolean show = DeviceHome.samsungQuickControls(
+            boolean show = DeviceHome.samsungSelected(
                     decision) ? svc.onTv : svc.phoneInstalled;
+            if (DeviceHome.samsungSelected(decision)
+                    && !OrganizeTv.showInGrid(svc.tvAppId,
+                            organizeMarks, showAllApps)) {
+                show = false;
+            }
             if (show || svc.isYouTube()) apps.add(svc);
         }
         if (!apps.isEmpty()) {
             LinearLayout quick = card();
             quick.addView(sectionLabel(
-                    DeviceHome.samsungQuickControls(decision)
+                    DeviceHome.samsungSelected(decision)
                             ? "Aplicativos da TV"
                             : "Aplicativos para transmitir"));
             quick.addView(serviceGrid(apps, sink));
             homeHubView.addView(quick);
         }
+        homeHubView.addView(contentSearchCard(sink));
         homeHubView.addView(youtubeCard(sink));
-        if (!ytQueue.isEmpty()) {
-            homeHubView.addView(queueCard(sink));
-        }
-        homeHubView.addView(historyCard());
         homeHubView.addView(catalogCard(sink));
         homeHubView.addView(navBtn(
-                "📋 Ver fila e listas no Assistir",
+                "📋 Minhas listas no Assistir (continuar, fila,"
+                        + " favoritos)",
                 this::showAssistirScreen));
         renderYtResults();
-        renderHistory();
-        renderQueue();
         restoreHorizontals(homeHubView, rowXs);
     }
 
-    /** Controles rápidos só do aparelho selecionado. */
-    private LinearLayout homeQuickControls(
-            DeviceHome.Decision decision, StatusSink sink) {
+    /**
+     * Resumo de UMA linha do que está tocando (Início): não
+     * duplica o cartão de progresso — tocar leva ao Controle,
+     * onde ficam barra e botões.
+     */
+    private LinearLayout nowPlayingSummaryCard(
+            boolean castPlaying) {
         LinearLayout card = card();
-        if (DeviceHome.samsungQuickControls(decision)) {
-            card.addView(sectionLabel("Controle rápido da TV"));
-            card.addView(buttonGrid(3,
-                    keyBtn("⏻ Ligar/Desl.", "KEY_POWER", POWER_BG),
-                    keyBtn("Vol −", "KEY_VOLDOWN", BTN),
-                    keyBtn("Vol +", "KEY_VOLUP", BTN),
-                    keyBtn("🔇 Mudo", "KEY_MUTE", BTN),
-                    keyBtn("Canal −", "KEY_CHDOWN", BTN),
-                    keyBtn("Canal +", "KEY_CHUP", BTN)));
-            if (!wsPaired) {
-                card.addView(navBtn("Conectar na TV",
-                        () -> safeOpenRemote(tvIp, tvMac,
-                                tvModel, true)));
-            }
+        String label;
+        if (castPlaying) {
+            label = "▶ Tocando no Chromecast: "
+                    + castPlayingTitle()
+                    + "\nToque para pausar/avançar no Controle";
         } else {
-            card.addView(sectionLabel(
-                    "Controle rápido do Chromecast"));
-            card.addView(buttonRow(
-                    navBtn("Volume −",
-                            () -> castVolumeStep(-1, sink)),
-                    navBtn("🔇 Mudo", () -> castAction(
-                            "Mudo alternado", sink, c -> {
-                                CastProtocol.ReceiverStatus st =
-                                        c.receiverStatus();
-                                return c.setMuted(st == null
-                                        || !st.muted);
-                            })),
-                    navBtn("Volume +",
-                            () -> castVolumeStep(1, sink))));
-            if (castPlayingTitle() == null) {
-                card.addView(emptyState("Nada tocando agora. Busque "
-                        + "um vídeo abaixo ou toque num título "
-                        + "do catálogo."));
-            }
+            label = "▶ Tocando na TV: "
+                    + (tvDetection == null ? ""
+                            : tvDetection.appName)
+                    + "\nToque para pausar/avançar no Controle";
         }
+        homeNowPlayingView = text(label, 15, TXT, true);
+        UiKit.ellipsize(homeNowPlayingView, 3);
+        card.addView(homeNowPlayingView);
+        card.setOnClickListener(v -> {
+            vibrate();
+            goSection("controle");
+        });
         return card;
     }
 
@@ -3541,6 +3667,10 @@ public class MainActivity extends Activity {
     }
 
     private void openRemote(String ip, String mac, String model, boolean identified) {
+        // v3.9.0: já pareado NESTA TV = não reconecta (cada
+        // reconexão é uma chance de a TV pedir autorização).
+        boolean alreadyPaired = wsPaired && ws != null
+                && ws.isOpen() && ip != null && ip.equals(tvIp);
         setCastSelected(false);
         // v3.8.0: trocar de TV não herda MAC/modelo da outra
         // (token/pin são por aparelho).
@@ -3551,7 +3681,10 @@ public class MainActivity extends Activity {
         }
         tvIp = ip;
         tvIdentified = identified;
-        if (mac != null) tvMac = mac;
+        if (mac != null) {
+            String normalized = Pairing.normalizeMac(mac);
+            tvMac = normalized != null ? normalized : mac;
+        }
         if (model != null) tvModel = model;
         Diag.log("tv", "abrindo controle: "
                 + Format.maskIp(ip) + " modelo=" + model
@@ -3567,7 +3700,13 @@ public class MainActivity extends Activity {
             }
         }
         showRemoteScreen();
-        connectWs(true);
+        if (alreadyPaired) {
+            setStatus("Conectado à TV ✓ Pode usar os botões.", OK);
+            Diag.log("ws", "controle reaberto sem reconectar"
+                    + " (pareamento mantido)");
+        } else {
+            connectWs(true);
+        }
         if (tvMac == null || tvModel == null) {
             final String targetIp = ip;
             new Thread(() -> {
@@ -3575,8 +3714,13 @@ public class MainActivity extends Activity {
                 if (info != null) {
                     postUi(() -> {
                         if (!targetIp.equals(tvIp)) return; // trocou de TV no meio
-                        if (info.wifiMac != null && NetUtil.isValidMac(info.wifiMac))
-                            tvMac = info.wifiMac.toUpperCase();
+                        if (info.wifiMac != null && NetUtil.isValidMac(info.wifiMac)) {
+                            tvMac = Pairing.normalizeMac(
+                                    info.wifiMac);
+                            // MAC aprendido depois do pareamento:
+                            // token ganha a chave por MAC também.
+                            backfillTokenKeys();
+                        }
                         if (tvModel == null) tvModel = info.displayName();
                         if (info.isSamsungTv) {
                             // IP manual confirmado Samsung:
@@ -3632,11 +3776,9 @@ public class MainActivity extends Activity {
 
         root.addView(screenHeader(
                 tvModel != null ? tvModel : "TV Samsung",
-                advancedSettings ? tvIp : "Controle da televisão"));
-        root.addView(contextToggleCard(() -> {
-            if (castSelected && castIp != null) openCast(castIp, castName);
-            else showRemoteScreen();
-        }));
+                advancedSettings ? tvIp
+                        : "Controle da televisão · trocar de"
+                                + " aparelho é no Início"));
 
         LinearLayout connCard = card();
         LinearLayout.LayoutParams clp = (LinearLayout.LayoutParams) connCard.getLayoutParams();
@@ -3681,6 +3823,7 @@ public class MainActivity extends Activity {
                 tvUnreachable ? View.VISIBLE : View.GONE);
         root.addView(tvUnreachableCard);
         updateReconnectBtn();
+        root.addView(tvNowPlayingCard());
 
         LinearLayout top = card();
         top.addView(sectionLabel("TV"));
@@ -3722,15 +3865,12 @@ public class MainActivity extends Activity {
                 keyBtn("Canal +", "KEY_CHUP", BTN)));
         root.addView(vol);
 
+        // v3.9.0: reprodução (play/pausa/avançar/voltar/
+        // parar) mora só no cartão "Tocando na TV" acima;
+        // Info continua aqui, sem duplicar o cartão.
         LinearLayout play = card();
-        play.addView(sectionLabel("Reprodução"));
-        play.addView(buttonGrid(3,
-                keyBtn("⏪ Voltar", "KEY_REWIND", BTN),
-                keyBtn("▶ Play", "KEY_PLAY", BTN),
-                keyBtn("⏩ Avançar", "KEY_FF", BTN),
-                keyBtn("⏸ Pausa", "KEY_PAUSE", BTN),
-                keyBtn("⏹ Parar", "KEY_STOP", BTN),
-                keyBtn("Info", "KEY_INFO", BTN)));
+        play.addView(buttonRow(
+                keyBtn("ℹ️ Info do programa", "KEY_INFO", BTN)));
         root.addView(play);
         root.addView(cinemaCard(this::setStatus));
         // Controle gerencia o sistema selecionado (v3.1).
@@ -3743,6 +3883,327 @@ public class MainActivity extends Activity {
         root.addView(manage);
 
         setScreen(scrollOf(root), "controle", "controle:tv");
+    }
+
+    // ------------- Tocando na TV Samsung (v3.9.0) -------------
+    // Identifica o aplicativo aberto na TV (REST visible/
+    // running dos appIds conhecidos) e controla a reprodução
+    // pelas teclas do controle. Posição/duração: a API local
+    // da Samsung NÃO informa dentro de Netflix/Prime/HBO/
+    // YouTube; barra real arrastável só se o renderizador
+    // DLNA/UPnP da TV responder com posição válida. Sem isso,
+    // barra indeterminada + texto honesto. Nunca inventa.
+
+    private LinearLayout tvNowPlayingCard() {
+        LinearLayout card = card();
+        card.addView(sectionLabel("Tocando na TV"));
+        tvNowPlayingTitle = text("Procurando o que está aberto"
+                + " na TV…", 16, TXT, true);
+        UiKit.ellipsize(tvNowPlayingTitle, 2);
+        card.addView(tvNowPlayingTitle);
+        tvNowPlayingBar = new SeekBar(this);
+        tvNowPlayingBar.setMax(1000);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(LayoutGrid.SPACE_SM);
+        tvNowPlayingBar.setLayoutParams(blp);
+        tvNowPlayingBar.setOnSeekBarChangeListener(
+                new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar,
+                    int progress, boolean fromUser) {
+                if (fromUser && tvDurationSec > 0
+                        && tvNowPlayingTime != null) {
+                    tvNowPlayingTime.setText(
+                            TvNowPlaying.formatClock(
+                                    progress / 1000.0
+                                            * tvDurationSec)
+                            + " / " + TvNowPlaying.formatClock(
+                                    tvDurationSec)
+                            + "  · solte para ir");
+                }
+            }
+            @Override public void onStartTrackingTouch(
+                    SeekBar bar) {
+                tvBarDragging = true;
+            }
+            @Override public void onStopTrackingTouch(
+                    SeekBar bar) {
+                tvBarDragging = false;
+                double fraction = bar.getProgress() / 1000.0;
+                final String control = dlnaControlUrl;
+                final double duration = tvDurationSec;
+                if (control == null || duration <= 0) {
+                    updateTvNowPlayingUi();
+                    return;
+                }
+                tvLastCommand = "SEEK_DLNA";
+                Diag.log("tv", TvNowPlaying.diagLine(tvDetection,
+                        tvPositionSource, tvLastCommand));
+                new Thread(() -> {
+                    boolean ok = DlnaClient.seek(control,
+                            fraction, duration);
+                    postUi(() -> {
+                        setStatus(ok
+                                ? "Indo para "
+                                        + Math.round(fraction * 100)
+                                        + "% do vídeo ✓"
+                                : "A TV não confirmou o avanço"
+                                        + " pela barra; use ⏩"
+                                        + " Avançar.", ok ? OK : MUT);
+                        maybeProbeTvNowPlaying(true);
+                    });
+                }, "dlna-seek").start();
+            }
+        });
+        card.addView(tvNowPlayingBar);
+        tvNowPlayingIndeterminate = new ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        tvNowPlayingIndeterminate.setIndeterminate(true);
+        tvNowPlayingIndeterminate.setLayoutParams(blp);
+        card.addView(tvNowPlayingIndeterminate);
+        tvNowPlayingTime = text("--:-- / --:--", 13, MUT, false);
+        UiKit.tabular(tvNowPlayingTime);
+        card.addView(tvNowPlayingTime);
+        tvNowPlayingNote = text("", 13, MUT, false);
+        tvNowPlayingNote.setPadding(0, dp(LayoutGrid.SPACE_XS),
+                0, dp(LayoutGrid.SPACE_SM));
+        card.addView(tvNowPlayingNote);
+        tvToggleBtn = navBtn(
+                TvNowPlaying.toggleLabel(tvPlayState),
+                () -> sendTvPlaybackKey(
+                        TvNowPlaying.toggleKey(tvPlayState)));
+        card.addView(buttonRow(
+                navBtn("⏪ Voltar", () -> sendTvPlaybackKey(
+                        TvNowPlaying.KEY_REWIND)),
+                tvToggleBtn,
+                navBtn("⏩ Avançar", () -> sendTvPlaybackKey(
+                        TvNowPlaying.KEY_FF)),
+                navBtn("⏹ Parar", () -> sendTvPlaybackKey(
+                        TvNowPlaying.KEY_STOP))));
+        updateTvNowPlayingUi();
+        maybeProbeTvNowPlaying(true);
+        startTvNowPlayingTicker();
+        return card;
+    }
+
+    /** Comando de reprodução na TV (tecla do controle). */
+    private void sendTvPlaybackKey(String key) {
+        tvLastCommand = key;
+        tvPlayState = TvNowPlaying.stateAfterKey(key,
+                tvPlayState);
+        Diag.log("tv", TvNowPlaying.diagLine(tvDetection,
+                tvPositionSource, key));
+        sendKey(key);
+        updateTvNowPlayingUi();
+        ui.postDelayed(() -> maybeProbeTvNowPlaying(true), 1500);
+    }
+
+    private void startTvNowPlayingTicker() {
+        if (tvNowPlayingTickerStarted) return;
+        tvNowPlayingTickerStarted = true;
+        ui.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (destroyed) return;
+                try {
+                    if (appForeground && onRemoteScreen) {
+                        updateTvNowPlayingUi();
+                        if (System.currentTimeMillis()
+                                - tvNowPlayingProbeAtMs >= 5000) {
+                            maybeProbeTvNowPlaying(false);
+                        }
+                    }
+                } catch (Throwable e) {
+                    Diag.logError("tv",
+                            "relógio do Tocando na TV falhou", e);
+                }
+                ui.postDelayed(this, 1000);
+            }
+        }, 1000);
+    }
+
+    /**
+     * Sondagem leve em segundo plano: aplicativos conhecidos
+     * (sequencial, para no visível) + DLNA (descrição no
+     * máximo a cada 60s se não expuser). Nunca trava a tela
+     * nem inunda a rede: uma por vez, com respiro mínimo.
+     */
+    private void maybeProbeTvNowPlaying(boolean force) {
+        final String ip = tvIp;
+        if (ip == null || tvNowPlayingProbing) return;
+        long now = System.currentTimeMillis();
+        long minInterval = onRemoteScreen ? 4000 : 30000;
+        if (!force && now - tvNowPlayingProbeAtMs
+                < minInterval) {
+            return;
+        }
+        tvNowPlayingProbing = true;
+        tvNowPlayingProbeAtMs = now;
+        new Thread(() -> {
+            TvNowPlaying.Detection detection = null;
+            DlnaClient.Reading reading = null;
+            try {
+                java.util.List<TvNowPlaying.Probe> probes =
+                        new ArrayList<>();
+                boolean foundVisible = false;
+                for (TvNowPlaying.KnownApp app
+                        : TvNowPlaying.knownApps()) {
+                    if (foundVisible) break;
+                    for (String appId : app.appIds) {
+                        TvNowPlaying.Probe probe = Scanner
+                                .nowPlayingProbe(ip, app.name,
+                                        appId);
+                        probes.add(probe);
+                        if (Boolean.TRUE.equals(probe.visible)
+                                || Boolean.TRUE.equals(
+                                        probe.running)) {
+                            foundVisible = Boolean.TRUE.equals(
+                                    probe.visible);
+                            break;
+                        }
+                    }
+                }
+                detection = TvNowPlaying.detect(probes);
+                if (!ip.equals(dlnaControlIp)) {
+                    dlnaControlIp = ip;
+                    dlnaControlUrl = null;
+                    dlnaCheckedAtMs = 0;
+                }
+                if (dlnaControlUrl == null
+                        && System.currentTimeMillis()
+                                - dlnaCheckedAtMs >= 60000) {
+                    dlnaCheckedAtMs =
+                            System.currentTimeMillis();
+                    dlnaControlUrl =
+                            DlnaClient.discoverControlUrl(ip);
+                }
+                if (dlnaControlUrl != null) {
+                    reading = DlnaClient.readPosition(
+                            dlnaControlUrl);
+                }
+            } catch (Throwable e) {
+                Diag.logError("tv",
+                        "sondar Tocando na TV falhou", e);
+            }
+            final TvNowPlaying.Detection result = detection;
+            final DlnaClient.Reading dlna = reading;
+            postUi(() -> {
+                tvNowPlayingProbing = false;
+                if (!ip.equals(tvIp)) return; // trocou de TV
+                String before = tvDetection == null ? null
+                        : tvDetection.appName;
+                if (result != null) tvDetection = result;
+                String after = tvDetection == null ? null
+                        : tvDetection.appName;
+                if (before == null ? after != null
+                        : !before.equals(after)) {
+                    tvPlayState = TvNowPlaying.PlayState.UNKNOWN;
+                    Diag.log("tv", TvNowPlaying.diagLine(
+                            tvDetection, tvPositionSource,
+                            tvLastCommand));
+                }
+                if (dlna != null && dlna.hasRealPosition()) {
+                    tvPositionSource =
+                            TvNowPlaying.PositionSource.DLNA;
+                    tvPositionSec = dlna.positionSec;
+                    tvDurationSec = dlna.durationSec;
+                    tvPositionAtMs =
+                            System.currentTimeMillis();
+                    tvPlayState = dlna.state;
+                } else {
+                    tvPositionSource =
+                            TvNowPlaying.PositionSource.NONE;
+                    tvPositionSec = -1;
+                    tvDurationSec = -1;
+                }
+                updateTvNowPlayingUi();
+                if (onHomeScreen && after != null) {
+                    buildHomeHub(homeDecision());
+                }
+            });
+        }, "tv-now-playing").start();
+    }
+
+    private void updateTvNowPlayingUi() {
+        if (tvNowPlayingTitle == null || !onRemoteScreen) {
+            return;
+        }
+        try {
+            TvNowPlaying.BarMode mode = TvNowPlaying.barMode(
+                    tvDetection, tvPositionSource, tvPositionSec,
+                    tvDurationSec, tvPlayState);
+            if (tvDetection != null && tvDetection.hasApp()) {
+                tvNowPlayingTitle.setText(tvDetection.appName
+                        + (tvDetection.visible
+                                ? " aberto na TV"
+                                : " rodando na TV"));
+            } else if (mode == TvNowPlaying.BarMode.REAL) {
+                tvNowPlayingTitle.setText(
+                        "Reproduzindo na TV (DLNA)");
+            } else if (tvDetection != null
+                    && tvDetection.tvAnswered) {
+                tvNowPlayingTitle.setText("Nenhum aplicativo"
+                        + " conhecido aberto agora");
+            } else {
+                tvNowPlayingTitle.setText(
+                        "A TV não respondeu à sondagem");
+            }
+            boolean real = mode == TvNowPlaying.BarMode.REAL;
+            tvNowPlayingBar.setVisibility(
+                    real ? View.VISIBLE : View.GONE);
+            tvNowPlayingIndeterminate.setVisibility(
+                    mode == TvNowPlaying.BarMode.INDETERMINATE
+                            ? View.VISIBLE : View.GONE);
+            if (real) {
+                double shown = tvPositionSec;
+                if (tvPlayState
+                        == TvNowPlaying.PlayState.PLAYING
+                        && tvPositionAtMs > 0) {
+                    shown += (System.currentTimeMillis()
+                            - tvPositionAtMs) / 1000.0;
+                }
+                shown = Math.min(shown, tvDurationSec);
+                if (!tvBarDragging) {
+                    tvNowPlayingBar.setProgress((int) Math.round(
+                            TvNowPlaying.fraction(shown,
+                                    tvDurationSec) * 1000));
+                    tvNowPlayingTime.setText(
+                            TvNowPlaying.formatClock(shown)
+                            + " / " + TvNowPlaying.formatClock(
+                                    tvDurationSec));
+                }
+                tvNowPlayingNote.setText("Posição informada"
+                        + " pela TV (DLNA) — arraste a barra"
+                        + " para adiantar ou retroceder.");
+            } else if (mode
+                    == TvNowPlaying.BarMode.INDETERMINATE) {
+                tvNowPlayingTime.setText("--:-- / --:--");
+                tvNowPlayingNote.setText(
+                        TvNowPlaying.indeterminateNote(
+                                tvDetection.appName));
+            } else {
+                tvNowPlayingTime.setText("--:-- / --:--");
+                tvNowPlayingNote.setText(tvDetection != null
+                        && tvDetection.tvAnswered
+                        ? "Pode ser TV aberta, outro aplicativo"
+                                + " ou o player da própria"
+                                + " Samsung — a TV não diz qual."
+                                + " Pausar/avançar/voltar pelos"
+                                + " botões funciona do mesmo"
+                                + " jeito."
+                        : "Confira se a TV está ligada e no"
+                                + " mesmo Wi-Fi. Os botões de"
+                                + " reprodução funcionam quando"
+                                + " ela responder.");
+            }
+            if (tvToggleBtn != null) {
+                tvToggleBtn.setText(
+                        TvNowPlaying.toggleLabel(tvPlayState));
+            }
+        } catch (Throwable e) {
+            Diag.logError("tv",
+                    "desenhar Tocando na TV falhou", e);
+        }
     }
 
     private Button spacer() {
@@ -3893,6 +4354,668 @@ public class MainActivity extends Activity {
      * Desinstalar: só app baixado, pelo menu da TV (segurar OK > Excluir);
      * não existe API de desinstalar e pré-instalado não sai.
      */
+    // ------------- Organizar minha TV (v3.9.0) -------------
+    // Limpar a TV e instalar só o que usa, dentro do oficial:
+    // baixado sai pela interface da TV (guiado + confirma por
+    // sondagem), pré-instalado só perde o atalho da Home,
+    // instalar abre a página da loja e confirma na TV.
+
+    private OrganizeTv.Marks organizeMarks() {
+        OrganizeTv.Marks marks = new OrganizeTv.Marks();
+        marks.favorites.addAll(OrganizeTv.decodeIds(
+                prefs.getString(OrganizeTv.KEY_FAVORITES, "")));
+        marks.remove.addAll(OrganizeTv.decodeIds(
+                prefs.getString(OrganizeTv.KEY_REMOVE, "")));
+        marks.hidden.addAll(OrganizeTv.decodeIds(
+                prefs.getString(OrganizeTv.KEY_HIDDEN, "")));
+        return marks;
+    }
+
+    private void persistOrganizeMarks(OrganizeTv.Marks marks) {
+        prefs.edit()
+                .putString(OrganizeTv.KEY_FAVORITES,
+                        OrganizeTv.encodeIds(marks.favorites))
+                .putString(OrganizeTv.KEY_REMOVE,
+                        OrganizeTv.encodeIds(marks.remove))
+                .putString(OrganizeTv.KEY_HIDDEN,
+                        OrganizeTv.encodeIds(marks.hidden))
+                .apply();
+    }
+
+    /** Mapeados (instalados) + catálogo conhecido. */
+    private java.util.List<OrganizeTv.Candidate>
+            organizeCandidates() {
+        java.util.Map<String, OrganizeTv.Candidate> byName =
+                new java.util.LinkedHashMap<>();
+        for (TvApps.TvApp app : TvApps.catalog()) {
+            byName.putIfAbsent(
+                    TvApps.normalize(app.displayName()),
+                    new OrganizeTv.Candidate(
+                            app.displayName(), app.appId, false));
+        }
+        for (TvApps.TvApp app : tvApps) {
+            byName.put(TvApps.normalize(app.displayName()),
+                    new OrganizeTv.Candidate(
+                            app.displayName(), app.appId, true));
+        }
+        java.util.List<OrganizeTv.Candidate> out =
+                new ArrayList<>(byName.values());
+        out.sort((a, b) -> TvApps.normalize(a.name)
+                .compareTo(TvApps.normalize(b.name)));
+        return out;
+    }
+
+    private void setOrganizeStatus(String msg, int color) {
+        lastOrganizeStatus = msg;
+        lastOrganizeStatusColor = color;
+        if (onManageScreen) setManageStatus(msg, color);
+    }
+
+    private void showOrganizeScreen() {
+        currentRenderer = this::showOrganizeScreen;
+        onManageScreen = true;
+        onRemindersScreen = false;
+        onRemoteScreen = false;
+        onAppsScreen = false;
+        onDiagScreen = false;
+        LinearLayout root = column();
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        Button back = button("← Controle", BTN);
+        back.setOnClickListener(v -> showRemoteScreen());
+        header.addView(back);
+        header.addView(text("  🧹 Organizar minha TV\n  "
+                + (tvModel != null ? tvModel : "TV Samsung"),
+                16, TXT, true));
+        root.addView(header);
+
+        LinearLayout intro = card();
+        intro.addView(sectionLabel("Limpar e deixar só o"
+                + " que você usa"));
+        intro.addView(text("Marque cada aplicativo: ★ uso,"
+                + " Remover ou Ocultar. Depois toque em"
+                + " Começar organização: eu guio um por um"
+                + " aqui no celular, com as teclas da TV, e"
+                + " confirmo o resultado.\n\n"
+                + "Limites honestos da Samsung: aplicativo"
+                + " que já veio na TV (pré-instalado, como"
+                + " Netflix/YouTube) NÃO pode ser"
+                + " desinstalado — só dá para tirar o atalho"
+                + " da tela inicial dela. Aplicativo baixado"
+                + " sai pelo menu da própria TV (guiado"
+                + " aqui). Instalar abre a página na loja da"
+                + " TV e você confirma Instalar + OK nela"
+                + " (pode pedir login da conta Samsung).",
+                14, TXT, false));
+        LinearLayout.LayoutParams introLp =
+                (LinearLayout.LayoutParams)
+                        intro.getLayoutParams();
+        introLp.topMargin = dp(LayoutGrid.SPACE_LG);
+        root.addView(intro);
+
+        LinearLayout statusCard = card();
+        manageStatusView = text(lastOrganizeStatus.isEmpty()
+                ? "Marque os aplicativos e toque em Começar"
+                        + " organização."
+                : lastOrganizeStatus, 14,
+                lastOrganizeStatusColor, false);
+        statusCard.addView(manageStatusView);
+        root.addView(statusCard);
+
+        // Fila em andamento (guia do item atual).
+        if (organizeQueue != null
+                && organizeQueue.active() != null) {
+            root.addView(organizeActiveCard());
+        }
+
+        LinearLayout actions = card();
+        actions.addView(sectionLabel("Organização"));
+        actions.addView(text(organizeQueue == null
+                ? "A fila monta nesta ordem: remover"
+                        + " baixados, tirar atalhos de"
+                        + " pré-instalados, instalar favoritos"
+                        + " que faltam."
+                : organizeQueue.summary(), 13, MUT, false));
+        actions.addView(buttonRow(
+                navBtn("▶ Começar organização",
+                        this::startOrganizeQueue),
+                navBtn("🔄 Atualizar lista da TV", () -> {
+                    loadTvApps();
+                    setOrganizeStatus("Mapeando os"
+                            + " aplicativos da TV… volte aqui"
+                            + " em alguns segundos.", MUT);
+                })));
+        actions.addView(buttonRow(
+                navBtn("🧹 Fechar abertos que não uso",
+                        this::closeUnusedApps),
+                navBtn(prefs.getBoolean(
+                                OrganizeTv.KEY_SHOW_ALL, false)
+                        ? "👁 Grade: mostrando todos"
+                        : "👁 Grade: só favoritos",
+                        () -> {
+                            boolean showAll = !prefs.getBoolean(
+                                    OrganizeTv.KEY_SHOW_ALL,
+                                    false);
+                            prefs.edit().putBoolean(
+                                    OrganizeTv.KEY_SHOW_ALL,
+                                    showAll).apply();
+                            Diag.log("organizar",
+                                    "grade mostrar todos="
+                                            + showAll);
+                            showOrganizeScreen();
+                        })));
+        root.addView(actions);
+        root.addView(optimizeCard());
+
+        // Lista com marcas.
+        OrganizeTv.Marks marks = organizeMarks();
+        LinearLayout list = card();
+        list.addView(sectionLabel("Aplicativos (marque o"
+                + " que você usa)"));
+        for (OrganizeTv.Candidate candidate
+                : organizeCandidates()) {
+            list.addView(organizeRow(candidate, marks));
+        }
+        root.addView(list);
+        root.addView(diagButton());
+        setScreen(scrollOf(root), "configuracoes",
+                "configuracoes:organizar");
+        Diag.log("organizar", "Bruno abriu Organizar minha TV"
+                + " (mapeados=" + tvApps.size() + ")");
+    }
+
+    private LinearLayout organizeRow(
+            OrganizeTv.Candidate candidate,
+            OrganizeTv.Marks marks) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams rlp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.bottomMargin = dp(LayoutGrid.SPACE_MD);
+        row.setLayoutParams(rlp);
+        OrganizeTv.Mark mark = marks.markOf(candidate.appId);
+        String state = candidate.installed
+                ? "instalado na TV" : "não detectado na TV";
+        if (OrganizeTv.likelyPreinstalled(candidate.name)) {
+            state += " · pré-instalado provável";
+        }
+        row.addView(text(candidate.name + " — " + state
+                + (mark == OrganizeTv.Mark.NONE ? ""
+                        : " · " + OrganizeTv.markLabel(mark)),
+                15, TXT, mark != OrganizeTv.Mark.NONE));
+        row.addView(buttonRow(
+                organizeMarkBtn("★ Uso", candidate,
+                        OrganizeTv.Mark.FAVORITE, mark),
+                organizeMarkBtn("Remover", candidate,
+                        OrganizeTv.Mark.REMOVE, mark),
+                organizeMarkBtn("Ocultar", candidate,
+                        OrganizeTv.Mark.HIDE, mark)));
+        return row;
+    }
+
+    private Button organizeMarkBtn(String label,
+            OrganizeTv.Candidate candidate,
+            OrganizeTv.Mark wanted, OrganizeTv.Mark current) {
+        Button b = button(label,
+                current == wanted ? ACC : BTN);
+        b.setOnClickListener(v -> {
+            vibrate();
+            OrganizeTv.Marks marks = organizeMarks();
+            // Tocar de novo na mesma marca limpa.
+            marks.setMark(candidate.appId,
+                    current == wanted
+                            ? OrganizeTv.Mark.NONE : wanted);
+            persistOrganizeMarks(marks);
+            Diag.log("organizar", candidate.name + " marcado="
+                    + OrganizeTv.markLabel(
+                            marks.markOf(candidate.appId)));
+            if (wanted == OrganizeTv.Mark.REMOVE
+                    && OrganizeTv.likelyPreinstalled(
+                            candidate.name)
+                    && current != wanted) {
+                setOrganizeStatus(
+                        OrganizeTv.preinstalledWarning(
+                                candidate.name), WARN);
+            }
+            showOrganizeScreen();
+        });
+        return b;
+    }
+
+    private void startOrganizeQueue() {
+        organizeQueue = OrganizeTv.Queue.build(
+                organizeCandidates(), organizeMarks());
+        Diag.log("organizar", "fila montada: "
+                + organizeQueue.items.size() + " item(ns)");
+        if (organizeQueue.isEmpty()) {
+            setOrganizeStatus(organizeQueue.summary(), MUT);
+            showOrganizeScreen();
+            return;
+        }
+        OrganizeTv.Item first = organizeQueue.next();
+        Diag.log("organizar",
+                OrganizeTv.diagLine("começou", first));
+        setOrganizeStatus("Começando: "
+                + OrganizeTv.actionLabel(first.action) + " — "
+                + first.candidate.name + ". Siga o passo a"
+                + " passo abaixo.", MUT);
+        showOrganizeScreen();
+    }
+
+    private LinearLayout organizeActiveCard() {
+        OrganizeTv.Item item = organizeQueue.active();
+        LinearLayout card = card();
+        card.addView(sectionLabel("Agora: "
+                + OrganizeTv.actionLabel(item.action) + " — "
+                + item.candidate.name));
+        card.addView(text(OrganizeTv.guideFor(item),
+                14, TXT, false));
+        // Rotas em cascata para a tela certa da TV.
+        if (item.action
+                == OrganizeTv.Action.INSTALL_GUIDED) {
+            card.addView(navBtn("🛒 Abrir página na loja"
+                    + " da TV", () -> openInstallPage(item)));
+        } else {
+            card.addView(buttonRow(
+                    navBtn("1 · Abrir Apps na TV"
+                            + " (Início)", () -> {
+                        Diag.log("organizar",
+                                OrganizeTv.diagLine(
+                                        "rota KEY_HOME", item));
+                        sendKey("KEY_HOME");
+                        setOrganizeStatus("Enviei o Início"
+                                + " pra TV. Com as setas, vá"
+                                + " até Apps e aperte OK; se"
+                                + " não abrir, tente a rota 2.",
+                                MUT);
+                        showOrganizeScreen();
+                    }),
+                    navBtn("2 · Apps direto", () -> {
+                        Diag.log("organizar",
+                                OrganizeTv.diagLine(
+                                        "rota KEY_APP_LIST",
+                                        item));
+                        sendKey("KEY_APP_LIST");
+                        setOrganizeStatus("Enviei o comando"
+                                + " de Apps direto. Veja se a"
+                                + " tela de aplicativos abriu"
+                                + " na TV.", MUT);
+                        showOrganizeScreen();
+                    })));
+        }
+        // Teclas remotas sem controle físico.
+        card.addView(buttonRow(spacer(),
+                manageKeyBtn("▲", "KEY_UP", BTN), spacer()));
+        card.addView(buttonRow(
+                manageKeyBtn("◀", "KEY_LEFT", BTN),
+                manageKeyBtn("OK", "KEY_ENTER", ACC),
+                manageKeyBtn("▶", "KEY_RIGHT", BTN)));
+        card.addView(buttonRow(spacer(),
+                manageKeyBtn("▼", "KEY_DOWN", BTN), spacer()));
+        Button hold = button("👆 Segurar OK — menu do"
+                + " aplicativo", ACC);
+        hold.setOnClickListener(
+                v -> holdOk(this::setOrganizeStatus));
+        LinearLayout.LayoutParams hlp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.bottomMargin = dp(LayoutGrid.SPACE_MD);
+        hold.setLayoutParams(hlp);
+        card.addView(hold);
+        card.addView(buttonRow(
+                manageKeyBtn("← Voltar", "KEY_RETURN", BTN),
+                manageKeyBtn("⌂ Início", "KEY_HOME", BTN),
+                manageKeyBtn("Opções", "KEY_TOOLS", BTN)));
+        card.addView(buttonRow(
+                navBtn(organizePolling
+                                ? "Verificando na TV…"
+                                : "✅ Já confirmei — verificar",
+                        () -> verifyOrganizeItem(item)),
+                navBtn("Pular este", () -> {
+                    Diag.log("organizar", OrganizeTv.diagLine(
+                            "pulado", item));
+                    organizeQueue.finishActive(
+                            OrganizeTv.ItemState.SKIPPED,
+                            "pulado pelo Bruno");
+                    advanceOrganizeQueue();
+                })));
+        card.addView(navBtn("✖ Cancelar organização", () -> {
+            Diag.log("organizar", "fila cancelada pelo Bruno");
+            organizeQueue = null;
+            setOrganizeStatus("Organização cancelada. As"
+                    + " marcas continuam guardadas.", MUT);
+            showOrganizeScreen();
+        }));
+        return card;
+    }
+
+    private void openInstallPage(OrganizeTv.Item item) {
+        final String ip = tvIp;
+        Diag.log("organizar",
+                OrganizeTv.diagLine("abrir loja (PUT)", item));
+        setOrganizeStatus("Abrindo a página do "
+                + item.candidate.name + " na loja da TV…",
+                MUT);
+        new Thread(() -> {
+            int code = Scanner.installApp(ip,
+                    item.candidate.appId);
+            postUi(() -> {
+                Diag.log("organizar", OrganizeTv.diagLine(
+                        "loja HTTP " + code, item));
+                if (code == 404) {
+                    // Indisponível p/ modelo/região: marca e
+                    // avança, sem item quebrado em loop.
+                    organizeQueue.finishActive(
+                            OrganizeTv.ItemState.FAILED,
+                            "indisponível na loja desta TV"
+                                    + " (HTTP 404); buscar"
+                                    + " manualmente na loja");
+                    setOrganizeStatus(TvApps
+                            .installResultMessage(
+                                    item.candidate.name, code),
+                            BAD);
+                    advanceOrganizeQueue();
+                    return;
+                }
+                setOrganizeStatus(TvApps.installResultMessage(
+                        item.candidate.name, code),
+                        code >= 200 && code < 300 ? OK : BAD);
+                showOrganizeScreen();
+            });
+        }, "organize-install").start();
+    }
+
+    /**
+     * Confirma na TV por sondagem leve (3s, até 60s):
+     * exclusão = appId responde 404; instalação = 200;
+     * atalho da Home não tem como sondar — confirmação do
+     * Bruno vale, registrada como tal.
+     */
+    private void verifyOrganizeItem(OrganizeTv.Item item) {
+        if (organizePolling) return;
+        if (item.action
+                == OrganizeTv.Action.REMOVE_SHORTCUT) {
+            OrganizeTv.Marks marks = organizeMarks();
+            marks.setMark(item.candidate.appId,
+                    OrganizeTv.Mark.HIDE);
+            persistOrganizeMarks(marks);
+            Diag.log("organizar", OrganizeTv.diagLine(
+                    "atalho confirmado pelo Bruno (sem"
+                            + " sondagem possível)", item));
+            organizeQueue.finishActive(
+                    OrganizeTv.ItemState.DONE,
+                    "atalho tirado da Home (confirmado pelo"
+                            + " Bruno); app continua instalado");
+            advanceOrganizeQueue();
+            return;
+        }
+        final String ip = tvIp;
+        organizePolling = true;
+        setOrganizeStatus("Verificando na TV se o "
+                + item.candidate.name
+                + (item.action
+                        == OrganizeTv.Action.UNINSTALL_GUIDED
+                        ? " sumiu…" : " apareceu instalado…"),
+                MUT);
+        showOrganizeScreen();
+        new Thread(() -> {
+            long start = System.currentTimeMillis();
+            OrganizeTv.PollDecision decision =
+                    OrganizeTv.PollDecision.WAITING;
+            int lastCode = -1;
+            while (decision
+                    == OrganizeTv.PollDecision.WAITING) {
+                TvNowPlaying.Probe probe = Scanner
+                        .nowPlayingProbe(ip,
+                                item.candidate.name,
+                                item.candidate.appId);
+                lastCode = probe.httpCode;
+                long elapsed = System.currentTimeMillis()
+                        - start;
+                decision = item.action
+                        == OrganizeTv.Action.UNINSTALL_GUIDED
+                        ? OrganizeTv.decideUninstall(lastCode,
+                                elapsed, 60000)
+                        : OrganizeTv.decideInstall(lastCode,
+                                elapsed, 60000);
+                if (decision
+                        == OrganizeTv.PollDecision.WAITING) {
+                    try { Thread.sleep(3000); }
+                    catch (InterruptedException ignored) {}
+                }
+            }
+            final OrganizeTv.PollDecision result = decision;
+            final int code = lastCode;
+            postUi(() -> {
+                organizePolling = false;
+                Diag.log("organizar", OrganizeTv.diagLine(
+                        "sondagem HTTP " + code + " -> "
+                                + result, item));
+                if (result == OrganizeTv.PollDecision.GONE) {
+                    tvApps.removeIf(a -> item.candidate.appId
+                            .equals(a.appId));
+                    OrganizeTv.Marks marks = organizeMarks();
+                    marks.setMark(item.candidate.appId,
+                            OrganizeTv.Mark.NONE);
+                    persistOrganizeMarks(marks);
+                    organizeQueue.finishActive(
+                            OrganizeTv.ItemState.DONE,
+                            "desinstalado confirmado na TV");
+                    setOrganizeStatus(item.candidate.name
+                            + " desinstalado ✓ (a TV confirmou"
+                            + " que ele sumiu)", OK);
+                    advanceOrganizeQueue();
+                } else if (result
+                        == OrganizeTv.PollDecision.PRESENT) {
+                    boolean known = false;
+                    for (TvApps.TvApp a : tvApps) {
+                        if (item.candidate.appId
+                                .equals(a.appId)) {
+                            known = true;
+                        }
+                    }
+                    if (!known) {
+                        tvApps.add(new TvApps.TvApp(
+                                item.candidate.appId,
+                                item.candidate.name));
+                    }
+                    organizeQueue.finishActive(
+                            OrganizeTv.ItemState.DONE,
+                            "instalado confirmado na TV");
+                    setOrganizeStatus(item.candidate.name
+                            + " instalado ✓", OK);
+                    advanceOrganizeQueue();
+                } else {
+                    // Timeout honesto: item continua ativo
+                    // p/ verificar de novo ou pular.
+                    setOrganizeStatus(item.action
+                            == OrganizeTv.Action
+                                    .UNINSTALL_GUIDED
+                            ? OrganizeTv.uninstallTimeoutText(
+                                    item.candidate.name)
+                            : OrganizeTv.installTimeoutText(
+                                    item.candidate.name),
+                            WARN);
+                    showOrganizeScreen();
+                }
+            });
+        }, "organize-verify").start();
+    }
+
+    private void advanceOrganizeQueue() {
+        OrganizeTv.Item next = organizeQueue == null ? null
+                : organizeQueue.next();
+        if (next == null) {
+            setOrganizeStatus("TV organizada ✓ "
+                    + (organizeQueue == null ? ""
+                            : organizeQueue.summary())
+                    + " A grade de aplicativos mostra só os"
+                    + " favoritos (Mostrar todos volta tudo).",
+                    OK);
+            Diag.log("organizar", "fila terminou: "
+                    + (organizeQueue == null ? ""
+                            : organizeQueue.summary()));
+        } else {
+            Diag.log("organizar",
+                    OrganizeTv.diagLine("próximo", next));
+            setOrganizeStatus("Próximo: "
+                    + OrganizeTv.actionLabel(next.action)
+                    + " — " + next.candidate.name + ".", MUT);
+        }
+        showOrganizeScreen();
+    }
+
+    /** Fecha abertos que não são favoritos nem o tocando. */
+    private void closeUnusedApps() {
+        OrganizeTv.Marks marks = organizeMarks();
+        java.util.List<TvApps.TvApp> toClose = new ArrayList<>();
+        for (TvApps.TvApp app : TvApps.runningApps(tvApps)) {
+            if (marks.favorites.contains(app.appId)) continue;
+            if (tvDetection != null
+                    && app.appId.equals(tvDetection.appId)) {
+                continue;
+            }
+            toClose.add(app);
+        }
+        if (toClose.isEmpty()) {
+            setOrganizeStatus("Nenhum aplicativo aberto fora"
+                    + " dos favoritos agora (atualize a lista"
+                    + " da TV se acabou de abrir algo).", MUT);
+            showOrganizeScreen();
+            return;
+        }
+        Diag.log("organizar", "fechar abertos não usados: "
+                + toClose.size());
+        setOrganizeStatus("Fechando " + toClose.size()
+                + " aplicativo(s) aberto(s) que você não usa…",
+                MUT);
+        closeApps(toClose, null);
+        showOrganizeScreen();
+    }
+
+    /** Checklist "Otimizar TV" (junto do Organizar). */
+    private LinearLayout optimizeCard() {
+        LinearLayout card = card();
+        card.addView(sectionLabel("⚡ Otimizar TV"
+                + " (limpa e ágil)"));
+        card.addView(text(OptimizeTv.LIMITS_TEXT, 13, MUT,
+                false));
+        OptimizeTv.Progress progress = optimizeProgress();
+        java.util.List<OptimizeTv.Item> items =
+                OptimizeTv.items();
+        TextView summary = text(OptimizeTv.summary(items,
+                progress), 13, TXT, true);
+        summary.setPadding(0, dp(LayoutGrid.SPACE_SM), 0,
+                dp(LayoutGrid.SPACE_SM));
+        card.addView(summary);
+        OptimizeTv.Item next = OptimizeTv.nextPending(items,
+                progress);
+        for (OptimizeTv.Item item : items) {
+            boolean done = progress.isDone(item.id);
+            boolean skipped = progress.isSkipped(item.id);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams rlp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.bottomMargin = dp(LayoutGrid.SPACE_MD);
+            row.setLayoutParams(rlp);
+            row.addView(text((done ? "✅ " : skipped ? "⏭ "
+                            : next != null
+                                    && next.id.equals(item.id)
+                                    ? "▶ " : "• ")
+                    + item.title, 15, TXT,
+                    next != null && next.id.equals(item.id)));
+            row.addView(text(item.menuPath + "\n" + item.note,
+                    13, MUT, false));
+            java.util.List<Button> buttons = new ArrayList<>();
+            if (item.routeKey != null) {
+                buttons.add(navBtn("📺 " + item.routeLabel,
+                        () -> {
+                            Diag.log("otimizar", "rota "
+                                    + item.routeKey + " p/ "
+                                    + item.id);
+                            sendKey(item.routeKey);
+                            setOrganizeStatus("Abri a tela na"
+                                    + " TV (" + item.routeLabel
+                                    + "). Caminho: "
+                                    + item.menuPath
+                                    + " Use as setas do cartão"
+                                    + " do item atual ou do"
+                                    + " Controle.", MUT);
+                            showOrganizeScreen();
+                        }));
+            }
+            buttons.add(navBtn(done ? "✅ Feito (desfazer)"
+                    : "✅ Marcar feito", () -> {
+                OptimizeTv.Progress p = optimizeProgress();
+                if (p.isDone(item.id)) p.done.remove(item.id);
+                else p.markDone(item.id);
+                persistOptimizeProgress(p);
+                Diag.log("otimizar", item.id + " feito="
+                        + p.isDone(item.id));
+                showOrganizeScreen();
+            }));
+            buttons.add(navBtn(skipped ? "⏭ Pulado (voltar)"
+                    : "Pular", () -> {
+                OptimizeTv.Progress p = optimizeProgress();
+                if (p.isSkipped(item.id)) {
+                    p.skipped.remove(item.id);
+                } else {
+                    p.markSkipped(item.id);
+                }
+                persistOptimizeProgress(p);
+                Diag.log("otimizar", item.id + " pulado="
+                        + p.isSkipped(item.id));
+                showOrganizeScreen();
+            }));
+            row.addView(buttonRow(buttons.toArray(
+                    new Button[0])));
+            card.addView(row);
+        }
+        // Teclas p/ navegar nos menus sem controle físico.
+        card.addView(text("Teclas para os menus da TV:",
+                13, MUT, true));
+        card.addView(buttonRow(spacer(),
+                manageKeyBtn("▲", "KEY_UP", BTN), spacer()));
+        card.addView(buttonRow(
+                manageKeyBtn("◀", "KEY_LEFT", BTN),
+                manageKeyBtn("OK", "KEY_ENTER", ACC),
+                manageKeyBtn("▶", "KEY_RIGHT", BTN)));
+        card.addView(buttonRow(spacer(),
+                manageKeyBtn("▼", "KEY_DOWN", BTN), spacer()));
+        card.addView(buttonRow(
+                manageKeyBtn("← Voltar", "KEY_RETURN", BTN),
+                manageKeyBtn("⌂ Início", "KEY_HOME", BTN),
+                manageKeyBtn("Menu", "KEY_MENU", BTN)));
+        return card;
+    }
+
+    private OptimizeTv.Progress optimizeProgress() {
+        OptimizeTv.Progress progress =
+                new OptimizeTv.Progress();
+        progress.done.addAll(OrganizeTv.decodeIds(
+                prefs.getString(OptimizeTv.KEY_DONE, "")));
+        progress.skipped.addAll(OrganizeTv.decodeIds(
+                prefs.getString(OptimizeTv.KEY_SKIPPED, "")));
+        return progress;
+    }
+
+    private void persistOptimizeProgress(
+            OptimizeTv.Progress progress) {
+        prefs.edit()
+                .putString(OptimizeTv.KEY_DONE,
+                        OrganizeTv.encodeIds(progress.done))
+                .putString(OptimizeTv.KEY_SKIPPED,
+                        OrganizeTv.encodeIds(progress.skipped))
+                .apply();
+    }
+
     private void showManageScreen() {
         showManageScreen(null);
     }
@@ -4780,7 +5903,7 @@ public class MainActivity extends Activity {
                                 + " · abre na TV"),
                 16, TXT, true));
         root.addView(header);
-        root.addView(contextToggleCard(this::showAppsScreen));
+        // v3.9.0: selecionar aparelho é só no Início.
 
         LinearLayout info = card();
         appsCountView = text("", 16, TXT, true);
@@ -4812,17 +5935,11 @@ public class MainActivity extends Activity {
                             + WsClient.describe(e) + ").", BAD);
                 }
             });
-            Button closeOthers = button("🧹 Fechar os outros", ACC);
-            closeOthers.setOnClickListener(v -> {
-                try { confirmCloseOthers(); }
-                catch (Throwable e) {
-                    Diag.logError("apps", "fechar outros falhou", e);
-                    setAppsStatus("Não consegui fechar os apps ("
-                            + WsClient.describe(e) + ").", BAD);
-                }
-            });
+            // Fechar os outros mora só no Controle (v3.9.0).
             LinearLayout actions = buttonGrid(2,
-                    closeOthers, appsRefreshBtn, manageBtn, share);
+                    appsRefreshBtn, manageBtn, share,
+                    navBtn("🧹 Organizar minha TV",
+                            this::showOrganizeScreen));
             actions.setPadding(0, dp(LayoutGrid.SPACE_SM), 0, 0);
             info.addView(actions);
             Button fullList = button("Lista completa da TV (tentar)", BTN);
@@ -4841,12 +5958,9 @@ public class MainActivity extends Activity {
             appsWolRow.setVisibility(tvUnreachable ? View.VISIBLE : View.GONE);
             info.addView(appsWolRow);
         } else {
-            // Contexto Chromecast: liberar o Chromecast e o caminho
-            // para instalar continua sendo a Samsung (rotulado).
+            // Contexto Chromecast: liberar mora no Controle;
+            // instalar continua sendo na Samsung (rotulado).
             LinearLayout actions = buttonGrid(2,
-                    navBtn("⏹ Liberar Chromecast", () -> castAction(
-                            "Chromecast liberado", this::setAppsStatus,
-                            c -> c.stopApp())),
                     appsRefreshBtn,
                     navBtn("⬇️ Instalar na TV (Samsung)", () -> {
                         setCastSelected(false);
@@ -4948,10 +6062,22 @@ public class MainActivity extends Activity {
         java.util.List<DeviceContext.Service> services = unifiedServices();
         String q = TvApps.normalize(query);
         java.util.List<DeviceContext.Service> shown = new ArrayList<>();
+        OrganizeTv.Marks marks = organizeMarks();
+        boolean showAll = prefs.getBoolean(
+                OrganizeTv.KEY_SHOW_ALL, false);
         for (DeviceContext.Service svc : services) {
-            if (q.isEmpty() || TvApps.normalize(svc.name).contains(q)) {
-                shown.add(svc);
+            if (!q.isEmpty()
+                    && !TvApps.normalize(svc.name).contains(q)) {
+                continue;
             }
+            // Busca explícita mostra tudo; sem busca, vale
+            // favoritos/ocultos do Organizar minha TV.
+            if (q.isEmpty() && !castSelected
+                    && !OrganizeTv.showInGrid(svc.tvAppId,
+                            marks, showAll)) {
+                continue;
+            }
+            shown.add(svc);
         }
         if (shown.isEmpty()) {
             appsListView.addView(emptyState(
@@ -6510,18 +7636,9 @@ public class MainActivity extends Activity {
                 castName != null ? castName : "Chromecast",
                 advancedSettings
                         ? "Chromecast clássico · " + castIp
-                        : "Deixe a TV na entrada HDMI dele."));
-        root.addView(contextToggleCard(() -> {
-            if (!castSelected && tvIp != null) {
-                if (ws == null) {
-                    safeOpenRemote(tvIp, tvMac, tvModel, true);
-                } else {
-                    showRemoteScreen();
-                }
-            } else {
-                showCastScreen();
-            }
-        }));
+                        : "Deixe a TV na entrada HDMI dele."
+                                + " Trocar de aparelho é no"
+                                + " Início."));
 
         LinearLayout statusCard = card();
         castNowView = text("Conectando ao Chromecast…", 15, TXT, true);
@@ -6554,11 +7671,15 @@ public class MainActivity extends Activity {
         // (arrastar, início/meio/quase-fim, ±30s, play/pausa) —
         // vale p/ YouTube, Netflix, HBO Max e Prime Video.
         root.addView(castProgressCard(this::setCastStatus, false));
-        // Propagandas sempre visível no Controle do Chromecast
-        // (v3.2: Bruno não localizou o vigia escondido).
-        if (Settings.showAdStatusInControl(true)) {
-            root.addView(adCard(this::setCastStatus, true));
-        }
+        // v3.9.0: ajustes de propaganda moram só em
+        // Configurações; aqui fica um atalho de navegação
+        // (sem duplicar o cartão inteiro).
+        LinearLayout adShortcut = card();
+        adShortcut.addView(navBtn(
+                "🚫 Propagandas no Chromecast"
+                        + " (ajustes em Configurações)",
+                this::showSettingsScreen));
+        root.addView(adShortcut);
         root.addView(cinemaCard(this::setCastStatus));
 
         LinearLayout volCard = card();
@@ -7999,81 +9120,6 @@ public class MainActivity extends Activity {
      * em Início, Controle, Apps e Assistir. A escolha fica salva
      * e decide onde os aplicativos abrem.
      */
-    private LinearLayout contextToggleCard(Runnable refresh) {
-        LinearLayout card = card();
-        card.addView(sectionLabel("Aparelho"));
-        Button autoBtn = button("✨ Automático",
-                autoMode ? ACC : BTN);
-        Button tvBtn = button("📺 Samsung",
-                !autoMode && !castSelected ? ACC : BTN);
-        Button castBtn = button("📡 Chromecast",
-                !autoMode && castSelected ? ACC : BTN);
-        autoBtn.setOnClickListener(v -> {
-            try {
-                vibrate();
-                setAutoMode(true);
-                Diag.log("contexto", "Bruno selecionou Automático: "
-                        + "o que identificar primeiro na rede");
-                refresh.run();
-            } catch (Throwable e) {
-                Diag.logError("contexto", "selecionar automático "
-                        + "falhou", e);
-            }
-        });
-        tvBtn.setOnClickListener(v -> {
-            try {
-                vibrate();
-                setAutoMode(false);
-                setCastSelected(false);
-                Diag.log("contexto", "Bruno selecionou TV Samsung: "
-                        + "aplicativos abrem na televisão");
-                refresh.run();
-            } catch (Throwable e) {
-                Diag.logError("contexto", "selecionar Samsung falhou", e);
-            }
-        });
-        castBtn.setOnClickListener(v -> {
-            try {
-                vibrate();
-                if (castIp == null) {
-                    toast("Nenhum Chromecast encontrado ainda. "
-                            + "Procure os aparelhos no Wi-Fi.");
-                    showHomeScreen();
-                    return;
-                }
-                setAutoMode(false);
-                setCastSelected(true);
-                cancelPendingSamsung();
-                Diag.log("contexto", "Bruno selecionou Chromecast: "
-                        + "aplicativos abrem no celular p/ transmitir");
-                refresh.run();
-            } catch (Throwable e) {
-                Diag.logError("contexto", "selecionar Chromecast "
-                        + "falhou", e);
-            }
-        });
-        card.addView(buttonRow(autoBtn, tvBtn, castBtn));
-        String hintText;
-        if (autoMode) {
-            hintText = Catalog.autoBadge(lastAutoChoice, tvModel,
-                    castName)
-                    + " — ao tocar em Assistir no catálogo, uso o "
-                    + "primeiro aparelho que identificar na rede "
-                    + "(quem já estiver tocando/ligado ganha). "
-                    + "Samsung/Chromecast fixam manualmente.";
-        } else if (castSelected) {
-            hintText = "Usando o Chromecast: HBO, Netflix e cia. "
-                    + "abrem no celular, para transmitir com o botão "
-                    + "Cast de dentro deles. YouTube toca direto no "
-                    + "Chromecast.";
-        } else {
-            hintText = "Usando a televisão: HBO, Netflix e cia. "
-                    + "abrem direto na TV Samsung.";
-        }
-        card.addView(text(hintText, 13, MUT, false));
-        return card;
-    }
-
     /** Grade única: TV mapeada + catálogos, sem duplicar serviço. */
     private java.util.List<DeviceContext.Service> unifiedServices() {
         detectPhoneApps();
@@ -11167,11 +12213,10 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Assistir (v3.1, pedido do Bruno): só listas — tocando
-     * agora mínimo, fila aguardando, resultados da busca,
-     * minhas buscas e vídeos recentes. Catálogo/apps moram no
-     * Início; controles aqui são só barra + parar/pausar/
-     * continuar (sem ±30s nem botões de avançar).
+     * Assistir (v3.9.0, desduplicação): só as listas
+     * guardadas — continuar assistindo, fila, favoritos, já
+     * assistidos e minhas buscas. Busca/resultados/catálogo
+     * moram no Início; barra/controles, só no Controle.
      */
     private void showAssistirScreen() {
         currentRenderer = this::showAssistirScreen;
@@ -11183,10 +12228,10 @@ public class MainActivity extends Activity {
         onRemindersScreen = false;
         LinearLayout root = column();
         root.addView(screenHeader("Assistir",
-                "Todas as suas listas: fila, favoritos, já "
-                        + "assistidos, resultados, minhas buscas "
-                        + "e vídeos recentes. "
-                        + "Catálogo e novidades ficam no Início."));
+                "Suas listas guardadas: continuar, fila, "
+                        + "favoritos, já assistidos e minhas "
+                        + "buscas. Buscar e catálogo ficam no "
+                        + "Início; controles, no Controle."));
         LinearLayout statusCard = card();
         assistirStatusView = text(lastAssistirStatus.isEmpty()
                         ? "Toque num vídeo da lista para tocar no "
@@ -11195,28 +12240,10 @@ public class MainActivity extends Activity {
                 lastAssistirStatusColor, false);
         statusCard.addView(assistirStatusView);
         root.addView(statusCard);
-        if (castSelected && castIp != null) {
-            ensureCastClient();
-            if (castClient != null
-                    && castClient.mediaStatus() != null
-                    && castClient.mediaStatus().hasSession()) {
-                root.addView(castProgressCard(
-                        this::setAssistirStatus, false));
-            }
-        }
         root.addView(continueCard(this::setAssistirStatus));
         root.addView(queueCard(this::setAssistirStatus));
         root.addView(favoritesCard(this::setAssistirStatus));
         root.addView(watchedCard(this::setAssistirStatus));
-        // Resultados da última busca (lista, sem busca nova:
-        // buscar é no Início ou por voz).
-        LinearLayout resultsCard = card();
-        assistirYtCardView = resultsCard;
-        resultsCard.addView(sectionLabel("Resultados da busca"));
-        assistirYtListView = new LinearLayout(this);
-        assistirYtListView.setOrientation(LinearLayout.VERTICAL);
-        resultsCard.addView(assistirYtListView);
-        root.addView(resultsCard);
         root.addView(historyCard());
         root.addView(navBtn("🎬 Ver catálogo e novidades no Início",
                 this::showHomeScreen));
@@ -11224,10 +12251,8 @@ public class MainActivity extends Activity {
         assistirScrollView = scroll;
         if (ytScrollPending) scrollState.markExplicit("assistir");
         setScreen(scroll, "assistir", "assistir");
-        renderYtResults();
         renderHistory();
         renderQueue();
-        if (ytScrollPending) scrollToYtList();
     }
 
     /** Rola o Assistir até um cartão (atalhos de seção, v2.6). */
@@ -11381,12 +12406,8 @@ public class MainActivity extends Activity {
                                 showManageScreen();
                             }
                         }),
-                navBtn("🧹 Fechar os outros apps",
-                        this::confirmCloseOthers),
-                navBtn("⏹ Liberar Chromecast", () -> castAction(
-                        "Chromecast liberado",
-                        (msg, color) -> toast(msg),
-                        c -> c.stopApp()))));
+                navBtn("🧹 Organizar minha TV",
+                        this::showOrganizeScreen)));
         if (Settings.showInstallQueue(
                 !loadPendingInstalls().isEmpty())) {
             tvAppsCard.addView(text("Há instalação pendente "
@@ -11394,9 +12415,8 @@ public class MainActivity extends Activity {
                     13, WARN, false));
         }
         root.addView(tvAppsCard);
-        // Busca de filme/série (rotas/variantes) + TMDB.
-        root.addView(contentSearchCard(
-                (msg, color) -> toast(msg)));
+        // v3.9.0: buscar filme/série mora no Início
+        // (navegar/assistir); aqui fica só a chave TMDB.
         root.addView(tmdbCard());
         // Atualização e diagnóstico.
         LinearLayout diag = card();
@@ -11804,6 +12824,50 @@ public class MainActivity extends Activity {
      * ver X" sem citar aparelho vão para o Chromecast.
      * true = já executou.
      */
+    /** Voz de avançar/voltar na TV Samsung (teclas FF/REW). */
+    private void tvSeekVoice(VoiceCommands.Command cmd,
+                             String prefix, StatusSink sink) {
+        String target = cmd.text == null ? "" : cmd.text;
+        String key;
+        int repeats = 1;
+        String what;
+        switch (target) {
+            case "start":
+                key = TvNowPlaying.KEY_REWIND;
+                repeats = 4;
+                what = "Retrocedendo na TV (a TV não deixa ir"
+                        + " direto ao início; aperte de novo se"
+                        + " precisar)";
+                break;
+            case "middle":
+            case "end":
+                key = TvNowPlaying.KEY_FF;
+                repeats = 4;
+                what = "Avançando na TV (a TV não informa a"
+                        + " posição p/ ir direto ao "
+                        + ("middle".equals(target)
+                                ? "meio" : "fim")
+                        + "; aperte de novo se precisar)";
+                break;
+            default:
+                int secs = 30;
+                try { secs = Integer.parseInt(target); }
+                catch (NumberFormatException ignored) {}
+                key = secs >= 0 ? TvNowPlaying.KEY_FF
+                        : TvNowPlaying.KEY_REWIND;
+                repeats = Math.max(1, Math.min(6,
+                        Math.round(Math.abs(secs) / 30f)));
+                what = (secs >= 0 ? "Avançando" : "Voltando")
+                        + " na TV";
+                break;
+        }
+        tvLastCommand = key;
+        Diag.log("voz", TvNowPlaying.diagLine(tvDetection,
+                tvPositionSource, key + " x" + repeats));
+        for (int i = 0; i < repeats; i++) sendKey(key);
+        sink.show(prefix + what + " ✓", OK);
+    }
+
     private boolean handleCastVoice(VoiceCommands.Command cmd,
                                     String prefix, StatusSink sink) {
         switch (cmd.type) {
@@ -11990,8 +13054,8 @@ public class MainActivity extends Activity {
                             && TvApps.normalize(cmd.text).equals(
                                     TvApps.normalize(svcSearch.name))) {
                         catalogFilter = svcSearch.name;
-                        showAssistirScreen();
-                        setAssistirStatus(prefix + "Catálogo do "
+                        showHomeScreen();
+                        setHomeStatus(prefix + "Catálogo do "
                                 + svcSearch.name + " abaixo — toque "
                                 + "num título e em Assistir.", OK);
                     } else if (effective
@@ -12030,10 +13094,8 @@ public class MainActivity extends Activity {
                                     : castSelected ? "chromecast"
                                                    : "tv",
                             "voz");
-                    showAssistirScreen();
-                    ui.postDelayed(() -> scrollAssistirTo(
-                            assistirCatalogView), 350);
-                    setAssistirStatus(prefix + "Catálogo"
+                    showHomeScreen();
+                    setHomeStatus(prefix + "Catálogo"
                             + (catalogFilter.isEmpty()
                                     ? " dos streamings"
                                     : " do " + catalogFilter)
@@ -12092,10 +13154,10 @@ public class MainActivity extends Activity {
                     if (effective == DeviceContext.Context.CHROMECAST) {
                         castSeekVoice(cmd, prefix, sink);
                     } else {
-                        sink.show(prefix + "A barra de progresso é do "
-                                + "Chromecast: selecione o Chromecast "
-                                + "acima (ou diga \"...no Chromecast\") "
-                                + "e repita.", MUT);
+                        // v3.9.0: na Samsung, avançar/voltar
+                        // é tecla do controle (a TV não
+                        // informa posição p/ seek exato).
+                        tvSeekVoice(cmd, prefix, sink);
                     }
                     break;
                 case CAST_AD_SPEED:
@@ -12119,8 +13181,8 @@ public class MainActivity extends Activity {
                     // Buscar filme/série preenchido p/ escolher o
                     // serviço — sem ir pro YouTube.
                     contentTitleDraft = cmd.text;
-                    showAssistirScreen();
-                    setAssistirStatus(prefix + "Onde assistir \""
+                    showHomeScreen();
+                    setHomeStatus(prefix + "Onde assistir \""
                             + cmd.text + "\"? Escolha o serviço "
                             + "abaixo (Netflix, HBO Max, Prime "
                             + "Video…) e toque em Buscar — abre "
@@ -12807,10 +13869,12 @@ public class MainActivity extends Activity {
         s.tvMacSaved = tvMac != null;
         s.wsPaired = wsPaired;
         s.wsConnecting = wsConnecting;
-        s.tokenSaved = (tvIp != null
-                && SecretStore.get(prefs, "token_" + tvIp) != null)
-                || (tvMac != null && SecretStore.get(prefs,
-                        "token_mac_" + tvMac) != null);
+        s.tokenSaved = tokenSavedForActiveTv();
+        s.tokenSource = lastTokenSource;
+        s.clientName = Pairing.CLIENT_NAME;
+        s.pairingOutcome = lastPairingOutcome;
+        s.tvNowPlaying = TvNowPlaying.diagLine(tvDetection,
+                tvPositionSource, tvLastCommand);
         s.devicesSummary = DeviceList.summaryLine(
                 deviceRegistry, selectedDeviceId);
         s.castName = castName;
@@ -12961,6 +14025,7 @@ public class MainActivity extends Activity {
             cancelPendingRetries();
             autoRetryAttempt = 0;
             triedPlainFallback = false;
+            pairingRetriedWithoutToken = false;
         }
         disconnectWs();
         final int gen = wsGeneration;
@@ -12973,16 +14038,38 @@ public class MainActivity extends Activity {
         // mesmo se os IPs trocarem no DHCP); token_<ip> é o
         // legado/espelho.
         final String macAtConnect = tvMac;
-        String token = null;
+        // v3.9.0 (pareamento permanente): nome do cliente
+        // FIXO (Pairing.CLIENT_NAME) e token lido por MAC
+        // normalizado -> espelho IP -> grafia antiga do MAC,
+        // regravado nas chaves que faltarem. Token nunca
+        // viaja no caminho reserva sem TLS.
+        Pairing.Choice choice = Pairing.choose(null, null, null);
         if (useTls) {
-            if (macAtConnect != null) {
-                token = SecretStore.get(prefs,
-                        "token_mac_" + macAtConnect);
-            }
-            if (token == null) {
-                token = SecretStore.get(prefs, "token_" + ip);
+            String macKey = Pairing.macKey(macAtConnect);
+            String legacyKey =
+                    Pairing.legacyMacKey(macAtConnect);
+            String ipKey = Pairing.ipKey(ip);
+            choice = Pairing.choose(
+                    macKey == null ? null
+                            : SecretStore.get(prefs, macKey),
+                    ipKey == null ? null
+                            : SecretStore.get(prefs, ipKey),
+                    legacyKey == null ? null
+                            : SecretStore.get(prefs, legacyKey));
+            if (choice.hasToken()) {
+                for (String key : Pairing.writeKeys(
+                        macAtConnect, ip)) {
+                    if (!SecretStore.has(prefs, key)) {
+                        SecretStore.put(prefs, key,
+                                choice.token);
+                    }
+                }
             }
         }
+        final String token = choice.hasToken()
+                ? choice.token : null;
+        final boolean sentToken = token != null;
+        lastTokenSource = choice.sourceLabel();
         String pinKey = "pin_tv_" + (tvMac != null ? tvMac : ip);
         String expectedPin = useTls
                 ? prefs.getString(pinKey, null) : null;
@@ -12991,9 +14078,12 @@ public class MainActivity extends Activity {
         setStatus(token == null
                 ? "Conectando… se a TV mostrar um pedido de autorização, aceite nele."
                 : "Conectando à TV…", MUT);
-        Diag.log("ws", "tentativa de conexão em " + ip + " via "
+        Diag.log("ws", "tentativa de conexão em "
+                + Format.maskIp(ip) + " via "
                 + (useTls ? "wss/8002" : "ws/8001 (reserva)")
-                + ", token guardado=" + (token != null));
+                + ", cliente=" + Pairing.CLIENT_NAME
+                + ", token guardado=" + sentToken
+                + " (fonte: " + lastTokenSource + ")");
         final WsClient[] wsRef = new WsClient[1];
         ws = new WsClient(ip, useTls ? 8002 : 8001, useTls,
                 SamsungProtocol.remotePath(token), new WsClient.Listener() {
@@ -13032,18 +14122,30 @@ public class MainActivity extends Activity {
                             tvUnreachable = false;
                             updateTvUnreachableUi();
                             autoRetryAttempt = 0;
-                            if (newToken != null && !newToken.isEmpty()) {
-                                SecretStore.put(prefs, "token_" + ip,
-                                        newToken);
-                                if (macAtConnect != null) {
-                                    SecretStore.put(prefs,
-                                            "token_mac_"
-                                                    + macAtConnect,
+                            pairingRetriedWithoutToken = false;
+                            lastPairingOutcome = sentToken
+                                    ? "TV aceitou o token guardado"
+                                            + " (sem novo pedido"
+                                            + " esperado)"
+                                    : "pareou agora (pedido aceito"
+                                            + " na TV)";
+                            if (newToken != null
+                                    && !newToken.isEmpty()) {
+                                for (String key
+                                        : Pairing.writeKeys(
+                                                macAtConnect, ip)) {
+                                    SecretStore.put(prefs, key,
                                             newToken);
                                 }
-                                Diag.log("ws", "pareado; token guardado");
+                                Diag.log("ws", "pareado; token"
+                                        + " guardado por MAC+IP"
+                                        + " (cliente="
+                                        + Pairing.CLIENT_NAME
+                                        + ")");
                             } else {
-                                Diag.log("ws", "pareado sem token novo");
+                                Diag.log("ws", "pareado sem"
+                                        + " token novo; mantendo o"
+                                        + " guardado");
                             }
                             // Pin TOFU: grava a identidade da TV
                             // pareada (v3.3).
@@ -13063,18 +14165,68 @@ public class MainActivity extends Activity {
                             cancelWatchdog();
                             wsPaired = false;
                             wsConnecting = false;
-                            // Só o token DESTA TV sai; o da
-                            // outra TV salva fica intacto.
-                            SecretStore.remove(prefs, "token_" + ip);
-                            if (macAtConnect != null) {
-                                SecretStore.remove(prefs,
-                                        "token_mac_"
-                                                + macAtConnect);
+                            Pairing.UnauthorizedAction action =
+                                    Pairing.onUnauthorized(
+                                            sentToken,
+                                            pairingRetriedWithoutToken);
+                            if (action == Pairing
+                                    .UnauthorizedAction
+                                    .DELETE_AND_REPAIR) {
+                                // Token recusado/expirado:
+                                // apaga só o DESTA TV e
+                                // reconecta uma vez sem token
+                                // p/ o novo pedido aparecer
+                                // na hora.
+                                for (String key
+                                        : Pairing.writeKeys(
+                                                macAtConnect, ip)) {
+                                    SecretStore.remove(prefs,
+                                            key);
+                                }
+                                String legacyKey = Pairing
+                                        .legacyMacKey(
+                                                macAtConnect);
+                                if (legacyKey != null) {
+                                    SecretStore.remove(prefs,
+                                            legacyKey);
+                                }
+                                pairingRetriedWithoutToken =
+                                        true;
+                                lastPairingOutcome = "TV"
+                                        + " recusou o token"
+                                        + " guardado; pedindo"
+                                        + " autorização de novo";
+                                Diag.log("ws", "TV recusou o"
+                                        + " token guardado;"
+                                        + " apagado só desta TV e"
+                                        + " repareando uma vez");
+                                setStatus("A TV recusou a"
+                                        + " autorização guardada."
+                                        + " Pedindo de novo: aceite"
+                                        + " o pedido na tela dela.",
+                                        MUT);
+                                connectWs(false, true);
+                            } else {
+                                lastPairingOutcome = sentToken
+                                        ? "TV recusou de novo"
+                                                + " (sem repetir o"
+                                                + " pedido)"
+                                        : "pedido de autorização"
+                                                + " negado na TV";
+                                Diag.log("ws", "pareamento"
+                                        + " recusado sem apagar"
+                                        + " token (enviado="
+                                        + sentToken + ")");
+                                updateReconnectBtn();
+                                setStatus("A TV não autorizou."
+                                        + " Toque em Reconectar e"
+                                        + " aceite o pedido na tela"
+                                        + " dela. Se ela pede toda"
+                                        + " vez, veja Configurações"
+                                        + " → Aparelhos e rede →"
+                                        + " Autorização permanente.",
+                                        BAD);
                             }
-                            Diag.log("ws", "TV recusou o pareamento; token apagado");
-                            updateReconnectBtn();
-                            setStatus("A TV recusou o pareamento. Toque em Reconectar "
-                                    + "e aceite o pedido na tela dela.", BAD);
                         });
                     }
                 } catch (Throwable e) {

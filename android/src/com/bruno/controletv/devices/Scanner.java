@@ -750,10 +750,10 @@ public final class Scanner {
             conn.setReadTimeout(12000);
             conn.setRequestProperty("User-Agent", AppInfo.NAME + "/1.5");
             int code = conn.getResponseCode();
-            Diag.log("app", "instalar app " + appId + " em " + ip + " -> HTTP " + code);
+            Diag.log("app", "instalar app " + appId + " em " + Format.maskIp(ip) + " -> HTTP " + code);
             return code;
         } catch (Throwable e) {
-            Diag.logError("app", "falha ao instalar app " + appId + " em " + ip, e);
+            Diag.logError("app", "falha ao instalar app " + appId + " em " + Format.maskIp(ip), e);
             return -1;
         } finally {
             if (conn != null) conn.disconnect();
@@ -777,10 +777,10 @@ public final class Scanner {
             conn.setReadTimeout(4000);
             conn.setRequestProperty("User-Agent", AppInfo.NAME + "/1.5");
             int code = conn.getResponseCode();
-            Diag.log("app", "fechar app " + appId + " em " + ip + " -> HTTP " + code);
+            Diag.log("app", "fechar app " + appId + " em " + Format.maskIp(ip) + " -> HTTP " + code);
             return code;
         } catch (Throwable e) {
-            Diag.logError("app", "falha ao fechar app " + appId + " em " + ip, e);
+            Diag.logError("app", "falha ao fechar app " + appId + " em " + Format.maskIp(ip), e);
             return -1;
         } finally {
             if (conn != null) conn.disconnect();
@@ -791,11 +791,31 @@ public final class Scanner {
     public static TvApps.TvApp appStatus(String ip, String appId) {
         AppProbe probe = fetchAppStatus(ip, appId);
         TvApps.TvApp status = TvApps.parseAppStatus(appId, probe.httpCode, probe.body);
-        Diag.log("app", "estado de " + appId + " em " + ip + ": HTTP "
+        Diag.log("app", "estado de " + appId + " em "
+                + Format.maskIp(ip) + ": HTTP "
                 + probe.httpCode + ", rodando="
                 + (status == null ? "?" : status.running)
                 + ", visível=" + (status == null ? "?" : status.visible));
         return status;
+    }
+
+    /**
+     * Sondagem silenciosa p/ o cartão "Tocando na TV"
+     * (v3.9.0): mesmo GET de status, sem log por aplicativo
+     * (o polling é periódico; o diagnóstico registra só o
+     * resultado resumido, sem IP completo).
+     */
+    public static com.bruno.controletv.devices.samsung
+            .TvNowPlaying.Probe nowPlayingProbe(
+            String ip, String appName, String appId) {
+        AppProbe probe = fetchAppStatus(ip, appId);
+        TvApps.TvApp status = TvApps.parseAppStatus(
+                appId, probe.httpCode, probe.body);
+        return new com.bruno.controletv.devices.samsung
+                .TvNowPlaying.Probe(appName, appId,
+                        probe.httpCode,
+                        status == null ? null : status.visible,
+                        status == null ? null : status.running);
     }
 
     /**
@@ -817,10 +837,10 @@ public final class Scanner {
             conn.setFixedLengthStreamingMode(0);
             conn.getOutputStream().write(new byte[0]);
             int code = conn.getResponseCode();
-            Diag.log("app", "abrir app " + appId + " em " + ip + " -> HTTP " + code);
+            Diag.log("app", "abrir app " + appId + " em " + Format.maskIp(ip) + " -> HTTP " + code);
             return code;
         } catch (Throwable e) {
-            Diag.logError("app", "falha ao abrir app " + appId + " em " + ip, e);
+            Diag.logError("app", "falha ao abrir app " + appId + " em " + Format.maskIp(ip), e);
             return -1;
         } finally {
             if (conn != null) conn.disconnect();

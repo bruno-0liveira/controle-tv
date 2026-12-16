@@ -36,7 +36,11 @@ import com.bruno.controletv.data.Diag;
 import com.bruno.controletv.data.NetUtil;
 import com.bruno.controletv.data.PrefsMigration;
 import com.bruno.controletv.domain.RetryPolicy;
+import com.bruno.controletv.devices.samsung.OptimizeTv;
+import com.bruno.controletv.devices.samsung.OrganizeTv;
+import com.bruno.controletv.devices.samsung.Pairing;
 import com.bruno.controletv.devices.samsung.SamsungProtocol;
+import com.bruno.controletv.devices.samsung.TvNowPlaying;
 import com.bruno.controletv.data.Reminders;
 import com.bruno.controletv.devices.samsung.TvApps;
 import com.bruno.controletv.voice.VoiceCommands;
@@ -2481,8 +2485,8 @@ public class TestMain {
                         DeviceHome.HomeSection.NOW_PLAYING)
                 && homeCast.contains(
                         DeviceHome.HomeSection.NOW_PLAYING)
-                && DeviceHome.samsungQuickControls(bothRemembered)
-                && !DeviceHome.samsungQuickControls(both),
+                && DeviceHome.samsungSelected(bothRemembered)
+                && !DeviceHome.samsungSelected(both),
                 "v3.1 inicio: hub so do selecionado");
 
         // --- v3.1 Assistir: fila
@@ -3347,6 +3351,356 @@ public class TestMain {
                         "192.168.0.12", null));
         check(ambUp.created && amb38.size() == 3,
                 "v3.8 mesmo modelo ambiguo nao casa por chute");
+
+        // --- v3.9.0 Tocando na TV: detecção/barra/comandos
+        TvNowPlaying.Detection detVisible = TvNowPlaying.detect(
+                java.util.Arrays.asList(
+                        new TvNowPlaying.Probe("Netflix",
+                                TvApps.NETFLIX_ID, 200, true, true),
+                        new TvNowPlaying.Probe("YouTube",
+                                TvApps.YOUTUBE_ID, 200, false, true)));
+        check("Netflix".equals(detVisible.appName)
+                && detVisible.visible,
+                "v3.9 tocando: visivel ganha de rodando");
+        TvNowPlaying.Detection detRunning = TvNowPlaying.detect(
+                java.util.Arrays.asList(
+                        new TvNowPlaying.Probe("Netflix",
+                                TvApps.NETFLIX_ID, 200, false, false),
+                        new TvNowPlaying.Probe("HBO Max",
+                                TvApps.HBO_MAX_ID, 200, null, true)));
+        check("HBO Max".equals(detRunning.appName)
+                && !detRunning.visible && detRunning.tvAnswered,
+                "v3.9 tocando: so rodando detecta");
+        TvNowPlaying.Detection detNone = TvNowPlaying.detect(
+                java.util.Arrays.asList(
+                        new TvNowPlaying.Probe("Netflix",
+                                TvApps.NETFLIX_ID, 404, null, null)));
+        TvNowPlaying.Detection detNoAnswer = TvNowPlaying.detect(
+                java.util.Arrays.asList(
+                        new TvNowPlaying.Probe("Netflix",
+                                TvApps.NETFLIX_ID, -1, null, null)));
+        check(!detNone.hasApp() && detNone.tvAnswered
+                && !detNoAnswer.hasApp()
+                && !detNoAnswer.tvAnswered,
+                "v3.9 tocando: nenhum x TV nao respondeu");
+        check(TvNowPlaying.barMode(detVisible,
+                        TvNowPlaying.PositionSource.NONE, -1, -1,
+                        TvNowPlaying.PlayState.UNKNOWN)
+                == TvNowPlaying.BarMode.INDETERMINATE
+                && TvNowPlaying.barMode(detVisible,
+                        TvNowPlaying.PositionSource.DLNA, 600,
+                        3600, TvNowPlaying.PlayState.PLAYING)
+                        == TvNowPlaying.BarMode.REAL
+                && TvNowPlaying.barMode(detNone,
+                        TvNowPlaying.PositionSource.NONE, -1, -1,
+                        TvNowPlaying.PlayState.UNKNOWN)
+                        == TvNowPlaying.BarMode.NONE
+                && TvNowPlaying.barMode(detNone,
+                        TvNowPlaying.PositionSource.DLNA, 60,
+                        600, TvNowPlaying.PlayState.PAUSED)
+                        == TvNowPlaying.BarMode.REAL,
+                "v3.9 barra: real so com posicao DLNA valida");
+        check(!TvNowPlaying.hasRealPosition(
+                        TvNowPlaying.PositionSource.DLNA, 0, 0,
+                        TvNowPlaying.PlayState.PLAYING)
+                && !TvNowPlaying.hasRealPosition(
+                        TvNowPlaying.PositionSource.DLNA, 9999,
+                        600, TvNowPlaying.PlayState.PLAYING)
+                && TvNowPlaying.fraction(1800, 3600) == 0.5,
+                "v3.9 barra: duracao zero/fora nao inventa");
+        check(TvNowPlaying.KEY_PAUSE.equals(
+                        TvNowPlaying.toggleKey(
+                                TvNowPlaying.PlayState.PLAYING))
+                && TvNowPlaying.KEY_PLAY.equals(
+                        TvNowPlaying.toggleKey(
+                                TvNowPlaying.PlayState.PAUSED))
+                && TvNowPlaying.KEY_PAUSE.equals(
+                        TvNowPlaying.toggleKey(
+                                TvNowPlaying.PlayState.UNKNOWN))
+                && TvNowPlaying.stateAfterKey(
+                        TvNowPlaying.KEY_PAUSE,
+                        TvNowPlaying.PlayState.PLAYING)
+                        == TvNowPlaying.PlayState.PAUSED,
+                "v3.9 tocando: toggle pausar/continuar");
+        check(TvNowPlaying.indeterminateNote("Netflix")
+                        .contains("não informa a posição")
+                && TvNowPlaying.diagLine(detVisible,
+                        TvNowPlaying.PositionSource.NONE,
+                        "KEY_PAUSE").contains("Netflix")
+                && !TvNowPlaying.diagLine(detVisible,
+                        TvNowPlaying.PositionSource.NONE, null)
+                        .contains("192.168"),
+                "v3.9 tocando: texto honesto e diag sem IP");
+        // DLNA: descrição, SOAP, posição, estado, seek
+        String dlnaDesc = "<root><device><serviceList>"
+                + "<service><serviceType>urn:schemas-upnp-org"
+                + ":service:RenderingControl:1</serviceType>"
+                + "<controlURL>/upnp/control/RenderingControl1"
+                + "</controlURL></service>"
+                + "<service><serviceType>urn:schemas-upnp-org"
+                + ":service:AVTransport:1</serviceType>"
+                + "<controlURL>/upnp/control/AVTransport1"
+                + "</controlURL></service>"
+                + "</serviceList></device></root>";
+        check("http://192.168.0.15:9197/upnp/control/AVTransport1"
+                        .equals(TvNowPlaying
+                                .parseAvTransportControlUrl(
+                                        dlnaDesc,
+                                        TvNowPlaying
+                                                .dlnaDescriptionUrl(
+                                                        "192.168.0.15")))
+                && TvNowPlaying.parseAvTransportControlUrl(
+                        "<root/>", "http://tv:9197/dmr") == null,
+                "v3.9 DLNA: controlURL do AVTransport");
+        TvNowPlaying.Position pos39 = TvNowPlaying
+                .parsePositionInfo("<u:GetPositionInfoResponse>"
+                        + "<TrackDuration>1:00:00</TrackDuration>"
+                        + "<RelTime>0:10:30</RelTime>"
+                        + "</u:GetPositionInfoResponse>");
+        check(pos39.positionSec == 630
+                && pos39.durationSec == 3600
+                && TvNowPlaying.parseHms("NOT_IMPLEMENTED") == -1
+                && TvNowPlaying.parseTransportState(
+                        "<CurrentTransportState>PAUSED_PLAYBACK"
+                                + "</CurrentTransportState>")
+                        == TvNowPlaying.PlayState.PAUSED
+                && TvNowPlaying.soapBody("Seek",
+                        TvNowPlaying.seekArgs(0.5, 3600))
+                        .contains("<Target>0:30:00</Target>"),
+                "v3.9 DLNA: posicao/estado/seek");
+        check(TvNowPlaying.knownApps().size() >= 4
+                && TvNowPlaying.knownApps().get(0).name
+                        .equals("Netflix"),
+                "v3.9 tocando: apps conhecidos sondados");
+
+        // --- v3.9.0 pareamento permanente
+        check("CastControl".equals(Pairing.CLIENT_NAME)
+                && Pairing.CLIENT_NAME.equals(
+                        SamsungProtocol.CLIENT_NAME)
+                && SamsungProtocol.remotePath(null)
+                        .contains("name="),
+                "v3.9 pareamento: nome do cliente fixo");
+        check("AA:BB:CC:DD:EE:FF".equals(
+                        Pairing.normalizeMac("aa-bb-cc-dd-ee-ff"))
+                && Pairing.normalizeMac("xyz") == null
+                && "token_mac_AA:BB:CC:DD:EE:FF".equals(
+                        Pairing.macKey("aa:bb:cc:dd:ee:ff"))
+                && "token_mac_aa:bb:cc:dd:ee:ff".equals(
+                        Pairing.legacyMacKey(
+                                "aa:bb:cc:dd:ee:ff"))
+                && Pairing.legacyMacKey("AA:BB:CC:DD:EE:FF")
+                        == null,
+                "v3.9 pareamento: MAC normalizado + grafia antiga");
+        check(Pairing.choose("tokMac", "tokIp", "tokOld").source
+                        == Pairing.Source.MAC
+                && Pairing.choose(null, "tokIp", "tokOld")
+                        .source == Pairing.Source.IP
+                && Pairing.choose("", null, "tokOld").source
+                        == Pairing.Source.LEGACY_MAC
+                && !Pairing.choose(null, null, null).hasToken(),
+                "v3.9 pareamento: MAC manda, IP espelho, legado");
+        check(Pairing.writeKeys("aa:bb:cc:dd:ee:ff",
+                        "192.168.0.15").size() == 2
+                && Pairing.writeKeys(null, "192.168.0.15")
+                        .size() == 1
+                && !Pairing.writeKeys("aa:bb:cc:dd:ee:ff",
+                        "192.168.0.15").contains(
+                                Pairing.macKey(
+                                        "11:22:33:44:55:66")),
+                "v3.9 pareamento: grava MAC+IP, outra TV nao rouba");
+        check(Pairing.onUnauthorized(true, false)
+                        == Pairing.UnauthorizedAction
+                                .DELETE_AND_REPAIR
+                && Pairing.onUnauthorized(true, true)
+                        == Pairing.UnauthorizedAction.KEEP_AND_WAIT
+                && Pairing.onUnauthorized(false, false)
+                        == Pairing.UnauthorizedAction.KEEP_AND_WAIT,
+                "v3.9 pareamento: recusado repareia uma vez so");
+        check(Pairing.HELP_TEXT.contains(
+                        "Notificação de acesso")
+                && Pairing.HELP_TEXT.contains(
+                        "Ligar com dispositivo móvel")
+                && Pairing.HELP_TEXT.contains("pode variar"),
+                "v3.9 pareamento: ajuda permanente + WoL");
+
+        // --- v3.9.0 Organizar minha TV
+        OrganizeTv.Marks marks39 = new OrganizeTv.Marks();
+        marks39.setMark("plex", OrganizeTv.Mark.REMOVE);
+        marks39.setMark("plex", OrganizeTv.Mark.FAVORITE);
+        check(marks39.markOf("plex")
+                        == OrganizeTv.Mark.FAVORITE
+                && marks39.remove.isEmpty()
+                && OrganizeTv.decodeIds(OrganizeTv.encodeIds(
+                        marks39.favorites)).contains("plex"),
+                "v3.9 organizar: uma marca por app + persistencia");
+        check(OrganizeTv.planFor(new OrganizeTv.Candidate(
+                        "Plex", "plex", true),
+                        OrganizeTv.Mark.REMOVE)
+                        == OrganizeTv.Action.UNINSTALL_GUIDED
+                && OrganizeTv.planFor(new OrganizeTv.Candidate(
+                        "Netflix", TvApps.NETFLIX_ID, true),
+                        OrganizeTv.Mark.REMOVE)
+                        == OrganizeTv.Action.REMOVE_SHORTCUT
+                && OrganizeTv.planFor(new OrganizeTv.Candidate(
+                        "Jellyfin", TvApps.JELLYFIN_ID, false),
+                        OrganizeTv.Mark.FAVORITE)
+                        == OrganizeTv.Action.INSTALL_GUIDED
+                && OrganizeTv.planFor(new OrganizeTv.Candidate(
+                        "Netflix", TvApps.NETFLIX_ID, true),
+                        OrganizeTv.Mark.FAVORITE)
+                        == OrganizeTv.Action.NONE,
+                "v3.9 organizar: plano remover/atalho/instalar");
+        OrganizeTv.Marks qMarks = new OrganizeTv.Marks();
+        qMarks.setMark("plex", OrganizeTv.Mark.REMOVE);
+        qMarks.setMark(TvApps.NETFLIX_ID,
+                OrganizeTv.Mark.HIDE);
+        qMarks.setMark(TvApps.JELLYFIN_ID,
+                OrganizeTv.Mark.FAVORITE);
+        OrganizeTv.Queue queue39 = OrganizeTv.Queue.build(
+                java.util.Arrays.asList(
+                        new OrganizeTv.Candidate("Jellyfin",
+                                TvApps.JELLYFIN_ID, false),
+                        new OrganizeTv.Candidate("Netflix",
+                                TvApps.NETFLIX_ID, true),
+                        new OrganizeTv.Candidate("Plex",
+                                "plex", true)),
+                qMarks);
+        check(queue39.items.size() == 3
+                && queue39.next().candidate.name.equals("Plex"),
+                "v3.9 organizar: fila remover>atalho>instalar");
+        queue39.finishActive(OrganizeTv.ItemState.DONE,
+                "desinstalado confirmado");
+        check(queue39.next().candidate.name.equals("Netflix")
+                && queue39.summary().contains("1 concluído"),
+                "v3.9 organizar: avanca e resume");
+        queue39.finishActive(OrganizeTv.ItemState.SKIPPED, "");
+        check(queue39.next().candidate.name.equals("Jellyfin")
+                && queue39.next() == null,
+                "v3.9 organizar: pular nao trava a fila");
+        check(OrganizeTv.decideUninstall(404, 1000, 60000)
+                        == OrganizeTv.PollDecision.GONE
+                && OrganizeTv.decideUninstall(200, 1000, 60000)
+                        == OrganizeTv.PollDecision.WAITING
+                && OrganizeTv.decideUninstall(200, 61000, 60000)
+                        == OrganizeTv.PollDecision.TIMEOUT
+                && OrganizeTv.decideInstall(200, 1000, 60000)
+                        == OrganizeTv.PollDecision.PRESENT
+                && OrganizeTv.decideInstall(404, 61000, 60000)
+                        == OrganizeTv.PollDecision.TIMEOUT,
+                "v3.9 organizar: polling sumiu/apareceu/timeout");
+        check(OrganizeTv.likelyPreinstalled("Netflix")
+                && !OrganizeTv.likelyPreinstalled("Plex")
+                && OrganizeTv.preinstalledWarning("Netflix")
+                        .contains("não permite")
+                && OrganizeTv.uninstallTimeoutText("Plex")
+                        .contains("ainda aparece instalado"),
+                "v3.9 organizar: pre-instalado e timeout honestos");
+        OrganizeTv.Marks gridMarks = new OrganizeTv.Marks();
+        gridMarks.setMark("a", OrganizeTv.Mark.FAVORITE);
+        gridMarks.setMark("b", OrganizeTv.Mark.HIDE);
+        check(OrganizeTv.showInGrid("a", gridMarks, false)
+                && !OrganizeTv.showInGrid("b", gridMarks, false)
+                && !OrganizeTv.showInGrid("c", gridMarks, false)
+                && OrganizeTv.showInGrid("b", gridMarks, true)
+                && OrganizeTv.showInGrid("c",
+                        new OrganizeTv.Marks(), false),
+                "v3.9 organizar: grade so favoritos/mostrar todos");
+        // Jellyfin: catalogo, instalacao guiada, guia servidor
+        boolean jellyCatalog = false;
+        for (TvApps.TvApp a : TvApps.catalog()) {
+            if (TvApps.JELLYFIN_ID.equals(a.appId)) {
+                jellyCatalog = "Jellyfin".equals(a.displayName());
+            }
+        }
+        boolean jellyInstall = false;
+        for (TvApps.InstallApp a : TvApps.installCatalog()) {
+            if (TvApps.JELLYFIN_ID.equals(a.appId)) {
+                jellyInstall = a.experimental;
+            }
+        }
+        check(jellyCatalog && jellyInstall
+                && "3202007021208".equals(TvApps.JELLYFIN_ID),
+                "v3.9 jellyfin: catalogo + instalar (relatado)");
+        OrganizeTv.Queue jellyQueue = OrganizeTv.Queue.build(
+                java.util.Collections.singletonList(
+                        new OrganizeTv.Candidate("Jellyfin",
+                                TvApps.JELLYFIN_ID, false)),
+                qMarks);
+        check(OrganizeTv.guideFor(jellyQueue.next())
+                        .contains("8096")
+                && OrganizeTv.guideFor(jellyQueue.active())
+                        .contains("servidor"),
+                "v3.9 jellyfin: guia servidor 8096");
+        check(TvApps.installResultMessage("Jellyfin", 404)
+                        .contains("não encontrou"),
+                "v3.9 jellyfin: 404 indisponivel honesto");
+
+        // --- v3.9.0 voz Samsung reproducao
+        check(VoiceCommands.parse("pausa a TV").type
+                        == VoiceCommands.Type.KEY
+                && "KEY_PAUSE".equals(
+                        VoiceCommands.parse("pausa a TV").key)
+                && "KEY_PLAY".equals(
+                        VoiceCommands.parse("continua").key)
+                && VoiceCommands.parse("avança").type
+                        == VoiceCommands.Type.CAST_SEEK
+                && VoiceCommands.parse("retrocede").type
+                        == VoiceCommands.Type.CAST_SEEK
+                && VoiceCommands.parse("volta o vídeo").type
+                        == VoiceCommands.Type.CAST_SEEK
+                && "KEY_RETURN".equals(
+                        VoiceCommands.parse("volta").key),
+                "v3.9 voz: pausa/continua/avanca/retrocede");
+        check(VoiceCommands.parse("abrir Jellyfin").type
+                        == VoiceCommands.Type.LAUNCH
+                && TvApps.JELLYFIN_ID.equals(
+                        VoiceCommands.parse("abrir Jellyfin")
+                                .appId),
+                "v3.9 voz: abrir Jellyfin");
+        // Início sem controles duplicados (seções)
+        check(!DeviceHome.visibleSections(both, true, false)
+                        .toString().contains("QUICK")
+                && DeviceHome.visibleSections(both, true, false)
+                        .contains(DeviceHome.HomeSection.APPS),
+                "v3.9 inicio: sem controles rapidos duplicados");
+
+
+        // --- v3.9.0 Otimizar TV (checklist guiado)
+        java.util.List<OptimizeTv.Item> optItems =
+                OptimizeTv.items();
+        OptimizeTv.Progress optProgress =
+                new OptimizeTv.Progress();
+        check(optItems.size() >= 8
+                && OptimizeTv.nextPending(optItems,
+                        optProgress) == optItems.get(0)
+                && OptimizeTv.summary(optItems, optProgress)
+                        .contains("pendente"),
+                "v3.9 otimizar: checklist e proximo pendente");
+        optProgress.markDone(optItems.get(0).id);
+        optProgress.markSkipped(optItems.get(1).id);
+        check(OptimizeTv.nextPending(optItems, optProgress)
+                        == optItems.get(2)
+                && optProgress.isResolved(optItems.get(0).id),
+                "v3.9 otimizar: feito/pulado avanca");
+        for (OptimizeTv.Item item : optItems) {
+            optProgress.markDone(item.id);
+        }
+        check(OptimizeTv.nextPending(optItems, optProgress)
+                        == null
+                && OptimizeTv.summary(optItems, optProgress)
+                        .contains("concluída")
+                && OptimizeTv.LIMITS_TEXT.contains(
+                        "não altera configurações"),
+                "v3.9 otimizar: resumo final e limites honestos");
+        boolean optRoutes = true;
+        for (OptimizeTv.Item item : optItems) {
+            if (item.routeKey != null
+                    && !item.routeKey.startsWith("KEY_")) {
+                optRoutes = false;
+            }
+        }
+        check(optRoutes, "v3.9 otimizar: rotas sao teclas reais");
+
 
         System.out.println("TODOS OS " + checks + " TESTES PASSARAM");
     }

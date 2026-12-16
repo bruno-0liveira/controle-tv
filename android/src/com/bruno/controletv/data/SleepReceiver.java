@@ -198,7 +198,7 @@ public class SleepReceiver extends BroadcastReceiver {
 
     private void tvKey(SharedPreferences prefs, String ip,
                        String key) {
-        String token = SecretStore.get(prefs, "token_" + ip);
+        String token = PairingStore.readActive(prefs, ip).token;
         CountDownLatch paired = new CountDownLatch(1);
         WsClient client = new WsClient(ip, 8002, true,
                 SamsungProtocol.remotePath(token),
@@ -211,7 +211,7 @@ public class SleepReceiver extends BroadcastReceiver {
                                     SamsungProtocol.channelToken(text);
                             if (newToken != null
                                     && !newToken.isEmpty()) {
-                                SecretStore.put(prefs, "token_" + ip, newToken);
+                                PairingStore.saveActive(prefs, ip, newToken);
                             }
                             paired.countDown();
                         }

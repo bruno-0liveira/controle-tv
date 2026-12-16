@@ -264,6 +264,15 @@ public final class TvApps {
     public static final String YOUTUBE_ID = "111299001912";
     public static final String HBO_MAX_ID = "3202301029760";
     public static final String PRIME_VIDEO_ID = "3201910019365";
+    /**
+     * Jellyfin (cliente oficial Tizen 6+): appId RELATADO
+     * (3202007021208), não confirmado na BU8000 — a
+     * disponibilidade varia por região/modelo; 404 na
+     * sondagem/loja = indisponível aqui, buscar manualmente
+     * "Jellyfin" na loja da TV. Precisa de servidor Jellyfin
+     * rodando em outro aparelho da rede (a TV é só cliente).
+     */
+    public static final String JELLYFIN_ID = "3202007021208";
 
     /**
      * Catálogo reserva de appIds conhecidos, focado no Brasil. Fontes:
@@ -300,6 +309,7 @@ public final class TvApps {
         add(c, "Deezer", "121299000101");            // openHAB
         add(c, "TIDAL", "3201805016367");
         add(c, "Plex", "3201512006963");             // samsungtvws
+        add(c, "Jellyfin", JELLYFIN_ID);             // relatado, Tizen 6+
         add(c, "Discovery+", "3201803015944");       // incerto
         add(c, "DAZN", "3201806016390");             // openHAB
         add(c, "Telecine", "3201604009182");         // incerto
@@ -363,6 +373,9 @@ public final class TvApps {
                 "esportes; precisa de assinatura DAZN"));
         c.add(new InstallApp("Plex", "3201512006963", false,
                 "seus filmes do computador na TV; grátis"));
+        c.add(new InstallApp("Jellyfin", JELLYFIN_ID, true,
+                "seus filmes do servidor Jellyfin (PC/NAS na"
+                        + " rede, porta 8096); grátis"));
         c.add(new InstallApp("Deezer", "121299000101", true,
                 "música; código de lista pública, pode variar"));
         c.add(new InstallApp("Telecine", "3201604009182", true,

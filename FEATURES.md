@@ -1,48 +1,73 @@
-# Funcionalidades — onde fica e como foi verificada (v3.8.0 — CastControl)
+# Funcionalidades — onde fica e como foi verificada (v3.9.0 — CastControl)
 
-Auditoria da v3.2.0, atualizada na v3.3.0: cada função tem **um lugar canônico**.
+Auditoria da v3.2.0; **desduplicação da v3.9.0** (pedido do
+Bruno: "muitas funções duplicadas, tanto no controle quanto
+no início"): cada função tem **um lugar canônico** —
+**Início** = lista de aparelhos + selecionar +
+navegar/assistir; **Controle** = todos os controles do
+aparelho selecionado; **Assistir** = listas guardadas;
+**Configurações** = ajustes/rede/perfil. Atalho só de
+navegação (um botão), nunca o cartão inteiro duplicado.
 Verificação: **JVM** = teste automatizado em
-`android/tests/TestMain.java` (441 testes); **manual** = só
+`android/tests/TestMain.java` (475 testes); **manual** = só
 confirma no aparelho do Bruno (TV/Chromecast reais).
 
 | Função | Onde fica | Verificação |
 |---|---|---|
-| **Lista de aparelhos encontrados** (todas as TVs Samsung + Chromecasts, usuário toca para selecionar; seleção persiste e vale p/ todo o app; salvo que não respondeu fica indisponível sem selecionar por engano, TV com Wake-on-LAN dali; ordem estável disponíveis TV>Chromecast, indisponíveis no fim) | Início | JVM (DeviceList: registro/migração/casamento/ordem/seleção/textos) + manual |
-| **Busca automática de aparelhos** (varredura Samsung na sub-rede + mDNS Chromecast ao abrir/voltar/periódico, botão único **🔍 Buscar aparelhos**) | Início (interruptor em Configurações avançadas) | JVM (AutoDiscovery: quando buscar/debounce/adoção/IP novo) + manual na rede real |
-| Várias TVs/Chromecasts salvos (2ª TV selecionável, pareamento/token/pin por aparelho, esquecer só um) | Início + Configurações → Aparelhos e rede | JVM (DeviceList upsert/migração) + manual nas duas TVs |
-| Navegar/buscar/assistir, catálogo, apps do selecionado | Início | JVM + manual |
-| YouTube busca/resultados/Minhas buscas | Início e Assistir (mesma lista) | JVM + manual |
-| Fila, favoritos ★, já assistidos, recentes | Assistir | JVM (fila/favoritos) + manual |
-| Progresso: barra + Parar/Pausar/Continuar | Início/Assistir/Controle | JVM + manual |
-| Controle Samsung (D-pad/volume/canal/power/apps) | Controle | manual (TV real) |
-| Controle Chromecast (volume/progresso/liberar) | Controle | JVM + manual |
-| **Acelerar propaganda 10x** + Tentar acelerar automaticamente | **Configurações → Propagandas no Chromecast** e **Controle (Chromecast)**; voz "acelera a propaganda" | JVM (AdGuard.RateMachine: pedido 10x, cap mostra real, ignorada para retries na sessão, manual continua, restaura 1x) + manual no aparelho (YouTube pode ignorar/capar) |
-| **Pular propaganda automaticamente** + Silenciar propaganda | **Configurações → Propagandas no Chromecast** e **Controle (Chromecast)**, cartão sempre visível | JVM (AdGuard: gate anunciado OU heurístico manda SKIP_AD oficial rate-limited, mudo primeiro, mute/restore) + manual (pular depende do receptor aceitar) |
-| **Detectar propaganda pela duração curta** + Não é propaganda | **Configurações → Propagandas no Chromecast** e **Controle (Chromecast)** | JVM (AdGuard.HeuristicDetector + skipSendAllowed + resumeSeekAllowed: assinatura 12:38→0:06 sem seek, 2 confirmações, falsos positivos, restaura, retomada sem seek no anúncio) + manual no aparelho |
-| Voz + escuta gigante (orb) + mic 3D discreto | botão mic em todas as telas | JVM (parser/estados) + manual |
-| Perfil: nome, características, relatórios, estilo | Configurações → Perfil | JVM + manual |
-| Rede/aparelhos/scanner/pareamento/IP | Configurações → Aparelhos e rede (técnico no avançado) | JVM + manual |
-| Atualização automática | Configurações → Atualizações | JVM; ao vivo pelo repositório bruno-0liveira/controle-tv + Release manual |
-| Tema Claro/Escuro/Automático | Configurações → Tema | JVM + manual |
-| Lembretes | Configurações → Lembretes | JVM + manual |
-| Instalar/desinstalar/teclado TV, rotas de busca, TMDB, diagnóstico | Configurações avançadas | manual |
-| Migração de dados legados | automática na abertura (uma vez) | JVM |
-| Rolagem preservada por tela | todas as telas | JVM (ScrollState) + manual |
-| Continuar assistindo (%/retomar) | Início e Assistir | JVM + manual |
-| Lembrete de jogo (aparelho/antecedência/editar) | Configurações → Lembretes + voz | JVM + manual |
-| Novidades do perfil (~diária) | Configurações → Perfil | JVM; precisa chave TMDB |
-| Modo cinema + sleep timer | Início e Controle + voz | JVM + manual |
-| Esquecer TV/Chromecast (só o ativo; outros salvos ficam) | Configurações → Aparelhos e rede | JVM (DeviceList.remove) + manual |
+| **Lista de aparelhos encontrados** (todas as TVs Samsung + Chromecasts, tocar seleciona; seleção persiste; indisponível sem selecionar por engano, Wake-on-LAN dali) | Início | JVM (DeviceList) + manual |
+| **Busca automática de aparelhos** (ao abrir/voltar/periódico, botão único **🔍 Buscar aparelhos**) | Início (interruptor em Configurações avançadas) | JVM (AutoDiscovery) + manual |
+| Resumo "tocando agora" (uma linha, toque leva ao Controle) | Início | JVM + manual |
+| Aplicativos do aparelho selecionado (grade; só favoritos por padrão após Organizar, Mostrar todos volta) | Início | JVM (OrganizeTv.showInGrid) + manual |
+| Buscar filme/série por título+serviço | Início | JVM + manual |
+| YouTube busca + resultados | Início | JVM + manual |
+| Catálogo/novidades dos streamings | Início | JVM + manual |
+| Continuar assistindo, fila, favoritos ★, já assistidos, minhas buscas | Assistir | JVM + manual |
+| **Tocando na TV** Samsung: identifica app aberto (Netflix/Prime/HBO/YouTube/outros via REST visible/running), pausar/continuar/avançar/voltar/parar por teclas; barra real arrastável só com posição DLNA válida, senão indeterminada + "a TV não informa a posição neste aplicativo" | Controle (Samsung) | JVM (TvNowPlaying: detecção/barra/DLNA) + manual na TV real |
+| Controle Samsung (power/fonte/menu/home/voltar, D-pad, volume/canal, Info, apps da TV, fechar os outros, cinema/sleep) | Controle (Samsung) | manual (TV real) |
+| Controle Chromecast (progresso arrastável, volume, liberar, cinema/sleep; atalho p/ propagandas) | Controle (Chromecast) | JVM + manual |
+| **Pareamento permanente** Samsung: nome do cliente fixo `CastControl`, token por MAC normalizado + espelho IP reutilizado em toda conexão (controle/lembretes/sleep/WoL), conexão pareada mantida ao voltar ao Início, token recusado repareia uma vez; ajuda "Autorização permanente na TV" (Notificação de acesso + Ligar com dispositivo móvel) | automático + Configurações → Aparelhos e rede | JVM (Pairing) + manual na TV real |
+| Propagandas no Chromecast (silenciar/pular/acelerar/detectar) | Configurações → Propagandas (atalho no Controle Chromecast) | JVM (AdGuard) + manual |
+| **Organizar minha TV**: marcar ★ uso/remover/ocultar (persistido), fila guiada remover baixado (guia + teclas + sondagem confirma sumiu), pré-instalado só atalho da Home, instalar favoritos que faltam pela loja (PUT abre página, confirma na TV, sondagem confirma; 404 = indisponível e avança), fechar abertos não usados, grade só favoritos/Mostrar todos | Configurações avançadas → Aplicativos da TV (atalho na tela Apps) | JVM (OrganizeTv) + manual na TV real |
+| **Otimizar TV**: checklist guiado (atualizar software, Smart Hub automático, atalhos, recomendações/anúncios, modo de imagem, energia/sensor, cache, reiniciar) com abrir tela certa + teclas, feito/pular persistido e resumo; sem alterar configuração por comando | junto do Organizar minha TV | JVM (OptimizeTv) + manual |
+| **Jellyfin** (appId relatado 3202007021208, Tizen 6+): sonda/instalação guiada/abertura/voz "abrir Jellyfin"; precisa servidor Jellyfin em outro aparelho da rede (`http://IP-do-servidor:8096`); 404 = indisponível na região/modelo, buscar manualmente na loja | grade/Organizar/voz | JVM (catálogo/404) + manual na TV real |
+| Instalar/desinstalar guiado/teclado da TV/loja | Configurações avançadas → Aplicativos da TV | manual |
+| Voz pt-BR (contexto Samsung/Chromecast; "pausa a TV", "continua", "avança", "retrocede", "volta o vídeo") | botão mic em todas as telas | JVM (parser) + manual |
+| Perfil, tema, lembretes, atualização, TMDB, diagnóstico | Configurações | JVM + manual |
+| Aparelho automático (liga/desliga) | Configurações → Aparelhos e rede | JVM + manual |
+| Migração de dados legados, rolagem preservada | automática / todas as telas | JVM |
 
-## Removido/mesclado na v3.2.0
+## Duplicatas removidas na v3.9.0
 
-- Métodos mortos sem nenhum chamador: `appBtn`,
-  `fullWidthBtn`, `unifiedServicesCard`, `ytOtherResult`
-  (MainActivity) e `MicView.setHeard` — 54 linhas.
-- Cartão de propagandas duplicado (simples + avançado
-  detalhado) → **um cartão único** completo em
-  Configurações, espelhado no Controle do Chromecast.
-- `WsSmokeTest` estava quebrado (construtor antigo do
-  WsClient) → corrigido e compila junto da suíte.
-- Rótulo ambíguo "Tentar pular propaganda" →
-  **"Pular propaganda automaticamente"**.
+- Início: controles rápidos (power/volume/canal/mudo do
+  Chromecast) → só no Controle; cartão de progresso do
+  Chromecast inteiro → resumo de uma linha; continuar
+  assistindo/fila/minhas buscas → só no Assistir; modo
+  cinema/sleep → só no Controle.
+- Assistir: cartão de progresso e resultados da busca
+  saíram (progresso no Controle; busca/resultados no
+  Início).
+- Controle (TV e Chromecast) e Apps: seletor de aparelho
+  (Automático/Samsung/Chromecast) saiu — selecionar é na
+  lista do Início; modo Automático virou interruptor em
+  Configurações → Aparelhos e rede.
+- Controle Samsung: cartão Reprodução fundido no cartão
+  Tocando na TV (Info ficou).
+- Controle Chromecast: cartão de propagandas inteiro →
+  atalho de um botão para Configurações.
+- Apps/Configurações avançadas: "Fechar os outros" e
+  "Liberar Chromecast" → só no Controle; buscar
+  filme/série saiu das configurações avançadas → Início.
+- Voz de catálogo/"onde assistir" apontava para o
+  Assistir (onde o catálogo não estava) → Início.
+
+## Limites honestos (não é defeito)
+
+- A API local Samsung não informa posição/duração dentro
+  de Netflix/Prime/HBO/YouTube: barra indeterminada nesses
+  aplicativos; posição real só se o DLNA da TV responder.
+- Não existe API de desinstalação no Tizen e
+  pré-instalado não pode ser removido (só atalho da Home).
+- Instalar abre a página na loja; confirmar é na TV e
+  pode exigir conta Samsung.
+- Configurações da TV (imagem/energia/anúncios) não são
+  alteráveis por comando: Otimizar TV guia na tela dela.
