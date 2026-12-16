@@ -34,8 +34,8 @@ import java.util.regex.Pattern;
 public final class AppVersion {
     private AppVersion() {}
 
-    public static final String VERSION_NAME = "3.9.0";
-    public static final int VERSION_CODE = 30;
+    public static final String VERSION_NAME = "3.10.0";
+    public static final int VERSION_CODE = 31;
     /** Data da entrega desta versão (AAAA-MM-DD). */
     public static final String BUILD_DATE = "2026-12-16";
 
@@ -62,6 +62,27 @@ public final class AppVersion {
     private static final List<Entry> CHANGELOG = new ArrayList<>();
     static {
         // Mais nova primeiro. Datas = dia da entrega ao Bruno.
+        CHANGELOG.add(new Entry("3.10.0", 31, "2026-12-16",
+                "Touchpad no Controle Samsung: deslize para "
+                + "navegar com as setas (com aceleração), "
+                + "toque = OK, dois dedos = Voltar, segurar "
+                + "= Opções; sensibilidade ajustável nas "
+                + "configurações avançadas e D-pad continua "
+                + "disponível. Voz com paridade prática do "
+                + "controle original (fonte/HDMI/menu/"
+                + "início e demais comandos) e guia da Alexa "
+                + "na TV em Configurações → Aparelhos e rede "
+                + "(o microfone do controle original falava "
+                + "com ela por Bluetooth; pelo Wi-Fi a "
+                + "Samsung não recebe áudio do celular). "
+                + "Samsung TV Plus no Início: canais "
+                + "gratuitos pelo celular (lista inicial "
+                + "curada, busca e favoritos), tocar abre "
+                + "na TV e tenta sintonizar pelo número; "
+                + "voz \"abre o Samsung TV Plus\" e "
+                + "\"coloca no canal 2042 do TV Plus\". "
+                + "Gerenciar apps sem teclas repetidas: "
+                + "um cartão Teclas da TV só."));
         CHANGELOG.add(new Entry("3.9.0", 30, "2026-12-16",
                 "Reorganização sem duplicatas: Início = "
                 + "aparelhos + navegar/assistir; Controle = "

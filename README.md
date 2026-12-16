@@ -77,6 +77,20 @@ Chromecast. Java puro, sem dependências e sem Gradle.
   atualização, Smart Hub automático, atalhos,
   recomendações/anúncios, imagem, energia e cache na tela
   da TV — configuração da TV não é alterável por comando.
+- **Touchpad** (v3.10.0, Controle Samsung): deslizar move
+  o foco com aceleração, toque = OK, dois dedos = Voltar,
+  segurar = Opções; sensibilidade em Configurações
+  avançadas, D-pad continua.
+- **Samsung TV Plus** (v3.10.0, Início): canais gratuitos
+  navegáveis pelo celular (lista inicial curada do
+  Brasil, busca e favoritos); tocar abre o TV Plus na TV
+  e tenta sintonizar pelo número (desativável). Sem grade
+  ao vivo; canais/numeração variam por região/modelo.
+- **Alexa** (v3.10.0): guia em Configurações → Aparelhos
+  e rede. O microfone do controle original fala com a
+  Alexa por Bluetooth direto à TV; pela rede local a
+  Samsung não recebe áudio do celular — a voz do
+  CastControl cobre os comandos práticos.
 - **Contexto do aparelho**: com a TV selecionada, Netflix/HBO
   Max/Prime Video/YouTube abrem na TV; com o Chromecast, abrem no
   aplicativo do celular para transmitir (Cast).

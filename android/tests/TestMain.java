@@ -8,12 +8,14 @@ import com.bruno.controletv.domain.Cinema;
 import com.bruno.controletv.catalog.ContinueWatching;
 import com.bruno.controletv.profile.ProfileNews;
 import com.bruno.controletv.ui.LayoutGrid;
+import com.bruno.controletv.ui.TouchpadGestures;
 import com.bruno.controletv.ui.ScrollState;
 import com.bruno.controletv.domain.Settings;
 import com.bruno.controletv.theme.Theme;
 import com.bruno.controletv.catalog.Catalog;
 import com.bruno.controletv.catalog.Favorites;
 import com.bruno.controletv.catalog.PlaybackQueue;
+import com.bruno.controletv.catalog.TvPlus;
 import com.bruno.controletv.domain.DeviceHome;
 import com.bruno.controletv.domain.DeviceList;
 import com.bruno.controletv.domain.UserName;
@@ -1230,9 +1232,9 @@ public class TestMain {
 
 
         // --- v2.1 versionamento (pedido do Bruno: controle maior)
-        check(AppVersion.VERSION_NAME.equals("3.8.0")
-                && AppVersion.VERSION_CODE == 29
-                && AppVersion.label().contains("3.8.0"),
+        check(AppVersion.VERSION_NAME.equals("3.10.0")
+                && AppVersion.VERSION_CODE == 31
+                && AppVersion.label().contains("3.10.0"),
                 "versao v2.1: nome semantico + codigo");
         check(AppVersion.compare("2.1.0", "2.0") > 0
                 && AppVersion.compare("2.0", "2.0.0") == 0
@@ -1242,8 +1244,8 @@ public class TestMain {
                 "versao v2.1: comparacao semantica");
         java.util.List<AppVersion.Entry> changelog =
                 AppVersion.changelog();
-        boolean changelogOk = changelog.size() == 29
-                && changelog.get(0).versionName.equals("3.8.0")
+        boolean changelogOk = changelog.size() == 31
+                && changelog.get(0).versionName.equals("3.10.0")
                 && changelog.get(changelog.size() - 1).versionName
                         .equals("1.0");
         for (int i = 1; i < changelog.size(); i++) {
@@ -1255,10 +1257,10 @@ public class TestMain {
         check(changelogOk
                 && AppVersion.changelogText().contains("v1.0")
                 && AppVersion.shareText("TV Samsung: teste")
-                        .contains("3.8.0"),
+                        .contains("3.10.0"),
                 "versao v2.1: historico completo e ordenado");
         UpdateManifest legacyManifest = UpdateManifest.parse(
-                "{\"versionName\":\"3.8.1\",\"versionCode\":30,"
+                "{\"versionName\":\"3.10.1\",\"versionCode\":32,"
                 + "\"apkUrl\":\"https://exemplo.com/app.apk\","
                 + "\"sha256\":\"" + "b".repeat(64) + "\","
                 + "\"notes\":\"novidades\"}");
@@ -2346,7 +2348,7 @@ public class TestMain {
                 && Settings.showCastControls(true, true)
                 && !Settings.showCastControls(true, false),
                 "v3.0 controles pelo contexto do aparelho");
-        check(AppVersion.changelog().get(11).versionCode == 18,
+        check(AppVersion.changelog().get(13).versionCode == 18,
                 "v3.0 historico preservado");
 
 
@@ -2827,9 +2829,8 @@ public class TestMain {
         check(UpdateManifest.MAX_APK_BYTES
                         == 20L * 1024 * 1024,
                 "v3.3 update teto de tamanho saneado");
-        check(AppVersion.VERSION_CODE == 29
-                && "3.8.0".equals(AppVersion.VERSION_NAME),
-                "v3.8.0 versionamento 3.8.0 codigo 29");
+        check(AppVersion.VERSION_CODE >= 29,
+                "v3.8.0 versionamento nao regride");
 
         // --- v3.3 auditoria logica: mute nao confirmado
         AdGuard.Machine adMachine = new AdGuard.Machine();
@@ -2923,7 +2924,7 @@ public class TestMain {
                 "v3.6 nome CastControl, APK e repo compativeis");
         check(AppInfo.NAME.equals(SamsungProtocol.CLIENT_NAME)
                 && AppVersion.shareText(null)
-                        .startsWith("CastControl v3.8.0")
+                        .startsWith("CastControl " + AppVersion.label().split(" ")[0])
                 && Profile.reportText(
                         java.util.Collections.emptyList(), 30,
                         System.currentTimeMillis())
@@ -3012,7 +3013,7 @@ public class TestMain {
         diag36.crashReport = "falha de teste";
         diag36.logSnapshot = "registro de teste";
         String diagText36 = DiagnosticsText.build(diag36);
-        check(diagText36.startsWith("CastControl v3.8.0")
+        check(diagText36.startsWith("CastControl " + AppVersion.label().split(" ")[0])
                 && diagText36.contains("ip=192.168.*.*")
                 && !diagText36.contains("192.168.0.50")
                 && diagText36.contains("n\u00e3o verificado ainda")
@@ -3178,9 +3179,8 @@ public class TestMain {
 
 
         // --- v3.8.0 lista de aparelhos no Inicio (DeviceList)
-        check(AppVersion.VERSION_CODE == 29
-                && "3.8.0".equals(AppVersion.VERSION_NAME),
-                "v3.8.0 versionamento 3.8.0 codigo 29");
+        check(AppVersion.VERSION_CODE >= 29,
+                "v3.8.0 versionamento nao regride");
         java.util.List<DeviceList.Entry> reg38 =
                 DeviceList.seedFromLegacy("192.168.0.50",
                         "AA:BB:CC:DD:EE:FF", "TV da Sala",
@@ -3700,6 +3700,134 @@ public class TestMain {
             }
         }
         check(optRoutes, "v3.9 otimizar: rotas sao teclas reais");
+
+
+        // --- v3.10.0 touchpad: gestos -> teclas
+        TouchpadGestures.Engine pad =
+                new TouchpadGestures.Engine(48);
+        pad.onDown(100, 100, 0, 1);
+        check(pad.onUp(120).equals(java.util.Collections
+                        .singletonList(
+                                TouchpadGestures.KEY_ENTER)),
+                "v3.10 touchpad: toque = OK");
+        pad.onDown(100, 100, 1000, 2);
+        check(pad.onUp(1150).equals(java.util.Collections
+                        .singletonList(
+                                TouchpadGestures.KEY_RETURN)),
+                "v3.10 touchpad: dois dedos = Voltar");
+        pad.onDown(100, 100, 2000, 1);
+        check(pad.onUp(2700).equals(java.util.Collections
+                        .singletonList(
+                                TouchpadGestures.KEY_TOOLS)),
+                "v3.10 touchpad: segurar = Opcoes");
+        TouchpadGestures.Engine swipe =
+                new TouchpadGestures.Engine(48);
+        swipe.onDown(0, 100, 0, 1);
+        java.util.List<String> swipeKeys =
+                swipe.onMove(60, 104, 100);
+        check(swipeKeys.size() == 1
+                && TouchpadGestures.KEY_RIGHT.equals(
+                        swipeKeys.get(0)),
+                "v3.10 touchpad: deslize direita = seta");
+        check(swipe.onMove(65, 160, 200).contains(
+                        TouchpadGestures.KEY_DOWN),
+                "v3.10 touchpad: eixo dominante vertical");
+        check(swipe.onUp(250).isEmpty(),
+                "v3.10 touchpad: deslize nao vira toque");
+        TouchpadGestures.Engine fast =
+                new TouchpadGestures.Engine(48);
+        fast.onDown(0, 0, 0, 1);
+        fast.onMove(400, 0, 50);
+        check(fast.pendingSteps() > 0
+                && fast.pendingSteps() <= 12
+                && fast.drain(60).isEmpty()
+                && fast.drain(200).size() == 1,
+                "v3.10 touchpad: aceleracao com debounce/teto");
+        fast.onCancel();
+        check(fast.pendingSteps() == 0
+                && TouchpadGestures.Sensitivity.parse("alta")
+                        == TouchpadGestures.Sensitivity.NORMAL
+                && TouchpadGestures.Sensitivity.parse("HIGH")
+                        == TouchpadGestures.Sensitivity.HIGH
+                && TouchpadGestures.Sensitivity.NORMAL.next()
+                        == TouchpadGestures.Sensitivity.HIGH,
+                "v3.10 touchpad: cancelar e sensibilidade");
+
+        // --- v3.10.0 voz paridade TV (Alexa pratica)
+        check("KEY_HDMI1".equals(
+                        VoiceCommands.parse("HDMI 1").key)
+                && "KEY_HDMI2".equals(
+                        VoiceCommands.parse("entrada 2").key)
+                && "KEY_SOURCE".equals(
+                        VoiceCommands.parse("trocar fonte").key)
+                && "KEY_MENU".equals(
+                        VoiceCommands.parse("abrir menu").key)
+                && "KEY_HOME".equals(
+                        VoiceCommands.parse("tela inicial").key),
+                "v3.10 voz: fonte/HDMI/menu/inicio");
+        check(VoiceCommands.parse("aumenta o volume").type
+                        == VoiceCommands.Type.VOLUME_UP
+                && VoiceCommands.parse("diminui o volume")
+                        .type == VoiceCommands.Type.VOLUME_DOWN
+                && VoiceCommands.parse("mudo").type
+                        == VoiceCommands.Type.MUTE
+                && VoiceCommands.parse("canal 5").type
+                        == VoiceCommands.Type.CHANNEL_NUMBER
+                && VoiceCommands.parse("fechar Netflix").type
+                        == VoiceCommands.Type.CLOSE_APP
+                && VoiceCommands.parse("desligar a TV").type
+                        == VoiceCommands.Type.POWER_OFF,
+                "v3.10 voz: volume/mudo/canal/fechar/desligar");
+
+
+        // ---- v3.10.0 Samsung TV Plus
+        boolean tvPlusCatalog = false;
+        for (TvApps.TvApp app : TvApps.catalog()) {
+            if ("Samsung TV Plus".equals(app.name)) {
+                tvPlusCatalog = "TVPLUS".equals(app.appId);
+            }
+        }
+        check(tvPlusCatalog,
+                "TV Plus no catálogo como TVPLUS");
+        check(TvPlus.channels().size() >= 30
+                && TvPlus.byNumber(2042) != null
+                && TvPlus.byNumber(2042).name.contains("CNN"),
+                "lista curada TV Plus (CNN 2042)");
+        check(TvPlus.filter("cnn").size() == 1
+                && !TvPlus.filter("filmes").isEmpty(),
+                "busca canal TV Plus nome/categoria");
+        check(TvPlus.tuneKeys(2042).equals(
+                java.util.Arrays.asList("KEY_2", "KEY_0",
+                        "KEY_4", "KEY_2", "KEY_ENTER"))
+                && TvPlus.tuneKeys(0).isEmpty(),
+                "sintonia TV Plus por teclas numéricas");
+        java.util.Set<String> tvPlusFavs =
+                new java.util.HashSet<>();
+        tvPlusFavs.add("2734");
+        check(TvPlus.favoritesFirst(TvPlus.channels(),
+                tvPlusFavs).get(0).number == 2734,
+                "canal TV Plus favorito primeiro");
+        check(TvPlus.LIMITS_TEXT.contains("variam")
+                && SamsungProtocol.appLaunchMessage("TVPLUS")
+                        .contains("ed.apps.launch"),
+                "limite TV Plus + reserva ed.apps.launch");
+        VoiceCommands.Command tvPlusOpen = VoiceCommands
+                .parse("abre o Samsung TV Plus");
+        VoiceCommands.Command tvPlusPulse = VoiceCommands
+                .parse("abrir pulse");
+        VoiceCommands.Command tvPlusCh = VoiceCommands
+                .parse("coloca no canal 2042 do TV Plus");
+        check(tvPlusOpen != null
+                && "TVPLUS".equals(tvPlusOpen.appId)
+                && tvPlusPulse != null
+                && "TVPLUS".equals(tvPlusPulse.appId),
+                "voz abre TV Plus / Pulse");
+        check(tvPlusCh != null
+                && tvPlusCh.type == VoiceCommands.Type
+                        .CHANNEL_NUMBER
+                && tvPlusCh.number == 2042
+                && "Samsung TV Plus".equals(tvPlusCh.appName),
+                "voz canal X do TV Plus");
 
 
         System.out.println("TODOS OS " + checks + " TESTES PASSARAM");

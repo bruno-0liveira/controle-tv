@@ -310,6 +310,7 @@ public final class TvApps {
         add(c, "TIDAL", "3201805016367");
         add(c, "Plex", "3201512006963");             // samsungtvws
         add(c, "Jellyfin", JELLYFIN_ID);             // relatado, Tizen 6+
+        add(c, "Samsung TV Plus", "TVPLUS");         // appId conhecido
         add(c, "Discovery+", "3201803015944");       // incerto
         add(c, "DAZN", "3201806016390");             // openHAB
         add(c, "Telecine", "3201604009182");         // incerto

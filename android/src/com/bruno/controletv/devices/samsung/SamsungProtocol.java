@@ -93,6 +93,18 @@ public final class SamsungProtocol {
      * Para o YouTube não há formato público confirmado; tentamos
      * "v=<videoId>" e a URL do vídeo como variantes rotuladas.
      */
+    /**
+     * Abrir aplicativo pelo WebSocket (ed.apps.launch,
+     * padrão samsungctl): reserva quando o POST REST
+     * /applications/<id> não abre (ex.: TVPLUS).
+     */
+    public static String appLaunchMessage(String appId) {
+        return "{\"method\":\"ms.channel.emit\",\"params\":{"
+             + "\"event\":\"ed.apps.launch\",\"to\":\"host\",\"data\":{"
+             + "\"appId\":\"" + jsonEscape(appId) + "\","
+             + "\"action_type\":\"NATIVE_LAUNCH\"}}}}";
+    }
+
     public static String deepLinkLaunchMessage(String appId, String metaTag) {
         return "{\"method\":\"ms.channel.emit\",\"params\":{"
              + "\"event\":\"ed.apps.launch\",\"to\":\"host\",\"data\":{"

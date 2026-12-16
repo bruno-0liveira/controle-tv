@@ -1,8 +1,8 @@
 {
-  "versionCode": 30,
-  "versionName": "3.9.0",
-  "apkUrl": "https://github.com/bruno-0liveira/controle-tv/releases/download/v3.9.0/controle-tv-bruno.apk",
-  "sha256": "214c2f68c4d9706cac0ac56b0e07be4154b49ccdfdaafffd181e21bf2501573e",
-  "sizeBytes": 352838,
-  "notes": "Reorganização sem duplicatas (Início=aparelhos+navegar/assistir, Controle=todos os controles, Assistir=listas, Configurações=ajustes), cartão Tocando na TV no Controle Samsung (identifica Netflix/Prime/HBO/YouTube aberto, pausar/avançar/voltar; barra só com posição real via DLNA, senão indeterminada honesta), pareamento permanente (nome fixo CastControl, token por TV reutilizado, ajuda p/ autorizar uma vez + Wake-on-LAN), Organizar minha TV + Otimizar TV (marcar uso/remover/ocultar, exclusão guiada confirmada por sondagem, atalho de pré-instalado, instalar favoritos pela loja incluindo Jellyfin, checklist de otimização). Instala por cima, sem perder dados."
+  "versionCode": 31,
+  "versionName": "3.10.0",
+  "apkUrl": "https://github.com/bruno-0liveira/controle-tv/releases/download/v3.10.0/controle-tv-bruno.apk",
+  "sha256": "5f1e8b739a862d867dc76a57c262b0dda420aeb7b81f4c46a0ee14a2e50a6989",
+  "sizeBytes": 361030,
+  "notes": "Touchpad no Controle Samsung (deslizar=setas com aceleração, toque=OK, dois dedos=Voltar, segurar=Opções; sensibilidade ajustável), Samsung TV Plus no Início (canais gratuitos pelo celular, lista inicial curada com busca/favoritos, abre na TV e tenta sintonizar pelo número; voz 'abre o Samsung TV Plus' e 'coloca no canal 2042 do TV Plus'), guia da Alexa da TV com limite Bluetooth/LAN e voz com fonte/HDMI/menu/início, Gerenciar apps sem teclas repetidas. Instala por cima, sem perder dados."
 }

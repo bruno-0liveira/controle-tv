@@ -1,9 +1,19 @@
-# Arquitetura — CastControl (v3.9.0)
+# Arquitetura — CastControl (v3.10.0)
 
 App Android nativo em **Java puro, sem dependências e sem Gradle**
 (`android/build.sh`: aapt2 + javac + d8 + zipalign + apksigner).
 UI em Views programáticas (sem XML de layout), textos em pt-BR,
 código e nomes em inglês. Pacote base: `com.bruno.controletv`.
+
+## Novidades v3.10.0 — touchpad, TV Plus, voz
+
+- `ui/TouchpadGestures` (pura) + `ui/TouchpadView`
+  (trilha/captura); teclas pelo WebSocket existente.
+- `catalog/TvPlus` (pura: canais curados/busca/favoritos/
+  sintonia); abertura POST `TVPLUS` + reserva
+  `ed.apps.launch`; diagnóstico por rota.
+- Voz fonte/HDMI/menu/início/canal TV Plus; guia Alexa.
+- Gerenciar apps: um cartão Teclas da TV.
 
 ## Novidades v3.9.0 — desduplicação, Tocando na TV, pareamento, Organizar
 

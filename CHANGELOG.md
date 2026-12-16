@@ -4,6 +4,29 @@ Registro das versões até a v3.5.1, quando o aplicativo se chamava **Controle T
 
 ---
 
+## v3.10.0 — touchpad, Samsung TV Plus, Alexa/voz
+
+- **Touchpad** no Controle Samsung: deslizar = setas com
+  aceleração/debounce, toque = OK, dois dedos = Voltar,
+  segurar = Opções (`KEY_TOOLS`); botões visíveis e D-pad
+  mantidos; sensibilidade Baixa/Normal/Alta em
+  Configurações avançadas.
+- **Samsung TV Plus** no Início: lista curada inicial de
+  canais do Brasil (nomes/números públicos, dez/2026),
+  busca, favoritos persistidos, sem grade ao vivo. Tocar
+  abre `TVPLUS` na TV (POST, reserva `ed.apps.launch`) e
+  tenta sintonizar pelo número (desativável; TV não
+  confirma). Voz "abre o Samsung TV Plus"/"Pulse" e
+  "coloca no canal X do TV Plus". Canais/numeração variam
+  por região/modelo.
+- **Alexa/voz**: guia em Configurações → Aparelhos e rede
+  com limite Bluetooth/LAN explícito; voz ganhou
+  fonte/HDMI 1–4, menu e tela inicial.
+- Gerenciar apps: 3 D-pads repetidos viraram um cartão
+  Teclas da TV só.
+- 493 testes JVM (18 novos). `update.json` v3.10.0 na
+  main; falta a Release manual v3.10.0 com o APK.
+
 ## v3.9.0 — desduplicação, Tocando na TV, pareamento permanente, Organizar/Otimizar
 
 - **Desduplicação** (Bruno: "muitas funções duplicadas,

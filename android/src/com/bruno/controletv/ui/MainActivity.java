@@ -6,6 +6,7 @@ import com.bruno.controletv.catalog.ContinueWatching;
 import com.bruno.controletv.catalog.ContentSearch;
 import com.bruno.controletv.catalog.Favorites;
 import com.bruno.controletv.catalog.PlaybackQueue;
+import com.bruno.controletv.catalog.TvPlus;
 import com.bruno.controletv.catalog.YouTubePlay;
 import com.bruno.controletv.data.App;
 import com.bruno.controletv.data.Diag;
@@ -543,6 +544,8 @@ public class MainActivity extends Activity {
     private OrganizeTv.Queue organizeQueue;
     private boolean organizePolling;
     private String lastOrganizeStatus = "";
+    private boolean tvPlusShowAll;
+    private String tvPlusQuery = "";
     private int lastOrganizeStatusColor = MUT;
 
     @Override
@@ -2215,6 +2218,39 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Guia Alexa na TV + limite do microfone (v3.10.0). */
+    private LinearLayout alexaHelpCard() {
+        LinearLayout card = card();
+        card.addView(sectionLabel("Alexa na TV e voz do"
+                + " CastControl"));
+        card.addView(text("O microfone do controle original"
+                + " falava com a Alexa por Bluetooth direto"
+                + " com a TV. Pela rede Wi-Fi não existe esse"
+                + " caminho: a Samsung não recebe áudio do"
+                + " celular nem expõe tecla de assistente —"
+                + " então o CastControl não conversa com a"
+                + " Alexa pelo microfone do celular.\n\n"
+                + "Para usar a Alexa na TV: Configurações →"
+                + " Geral → Voz → Assistente de voz → Alexa,"
+                + " faça login na Amazon pelo QR/código que a"
+                + " TV mostrar e, se o modelo tiver, ative a"
+                + " ativação por voz (Voice Wake-up) para"
+                + " falar sem controle. Sem isso, Alexa só"
+                + " pelo microfone do controle original ou"
+                + " por um Echo.\n\n"
+                + "O que a voz do CastControl substitui são"
+                + " os comandos práticos: \"abrir Netflix\","
+                + " \"fechar Netflix\", \"aumenta o volume\","
+                + " \"mudo\", \"canal 5\", \"trocar fonte\","
+                + " \"HDMI 1\", \"pausa a TV\", \"continua\","
+                + " \"avança\", \"retrocede\", \"quero ver"
+                + " <vídeo> no YouTube\", \"ligar/desligar a"
+                + " TV\", \"menu\", \"início\", \"volta\". Toque"
+                + " no microfone aqui do aplicativo e fale.",
+                13, TXT, false));
+        return card;
+    }
+
     private LinearLayout devicesNetworkCard() {
         LinearLayout card = card();
         card.addView(sectionLabel("Aparelhos e rede"));
@@ -2267,6 +2303,7 @@ public class MainActivity extends Activity {
         });
         card.addView(autoToggle);
         card.addView(pairingHelpCard());
+        card.addView(alexaHelpCard());
         boolean showScanner = Settings.showScanner(
                 advancedSettings, tvIp != null || castIp != null);
         if (showScanner) {
@@ -3575,6 +3612,9 @@ public class MainActivity extends Activity {
         }
         homeHubView.addView(contentSearchCard(sink));
         homeHubView.addView(youtubeCard(sink));
+        if (DeviceHome.samsungSelected(decision)) {
+            homeHubView.addView(tvPlusCard(sink));
+        }
         homeHubView.addView(catalogCard(sink));
         homeHubView.addView(navBtn(
                 "📋 Minhas listas no Assistir (continuar, fila,"
@@ -3589,6 +3629,167 @@ public class MainActivity extends Activity {
      * duplica o cartão de progresso — tocar leva ao Controle,
      * onde ficam barra e botões.
      */
+    /** Samsung TV Plus: canais curados + favoritos. */
+    private LinearLayout tvPlusCard(StatusSink sink) {
+        LinearLayout card = card();
+        card.addView(sectionLabel("📺 Samsung TV Plus"
+                + " — canais gratuitos"));
+        card.addView(text(TvPlus.LIMITS_TEXT, 13, MUT,
+                false));
+        EditText search = new EditText(this);
+        search.setHint("Buscar canal (ex.: cnn, filmes, 2042)");
+        search.setHintTextColor(MUT);
+        search.setTextColor(TXT);
+        search.setSingleLine(true);
+        search.setText(tvPlusQuery);
+        card.addView(search);
+        card.addView(navBtn("🔎 Buscar canal", () -> {
+            tvPlusQuery = search.getText().toString().trim();
+            buildHomeHub(homeDecision());
+        }));
+        java.util.Set<String> favorites = OrganizeTv
+                .decodeIds(prefs.getString(
+                        TvPlus.KEY_FAVORITES, ""));
+        java.util.List<TvPlus.Channel> channels = TvPlus
+                .favoritesFirst(TvPlus.filter(tvPlusQuery),
+                        favorites);
+        int limit = tvPlusShowAll ? channels.size()
+                : Math.min(12, channels.size());
+        for (int i = 0; i < limit; i++) {
+            TvPlus.Channel channel = channels.get(i);
+            boolean fav = favorites.contains(
+                    String.valueOf(channel.number));
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            Button open = button(channel.label() + " · "
+                    + channel.category, BTN);
+            open.setLayoutParams(new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f));
+            open.setOnClickListener(v -> openTvPlusChannel(
+                    channel.number, sink));
+            row.addView(open);
+            Button star = button(fav ? "★" : "☆",
+                    fav ? ACC : BTN);
+            star.setContentDescription((fav
+                    ? "Desfavoritar " : "Favoritar ")
+                    + channel.name);
+            star.setOnClickListener(v -> {
+                java.util.Set<String> favs = OrganizeTv
+                        .decodeIds(prefs.getString(
+                                TvPlus.KEY_FAVORITES, ""));
+                String id = String.valueOf(channel.number);
+                if (favs.contains(id)) favs.remove(id);
+                else favs.add(id);
+                prefs.edit().putString(TvPlus.KEY_FAVORITES,
+                        OrganizeTv.encodeIds(favs)).apply();
+                buildHomeHub(homeDecision());
+            });
+            row.addView(star);
+            LinearLayout.LayoutParams rlp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.bottomMargin = dp(LayoutGrid.GRID_GAP_DP);
+            row.setLayoutParams(rlp);
+            card.addView(row);
+        }
+        if (channels.isEmpty()) {
+            card.addView(emptyState("Nenhum canal com esse"
+                    + " nome na lista inicial."));
+        }
+        if (channels.size() > 12) {
+            card.addView(navBtn(tvPlusShowAll
+                    ? "Mostrar menos canais"
+                    : "Mostrar todos os canais ("
+                            + channels.size() + ")",
+                    () -> {
+                        tvPlusShowAll = !tvPlusShowAll;
+                        buildHomeHub(homeDecision());
+                    }));
+        }
+        boolean autoTune = prefs.getBoolean(
+                TvPlus.KEY_AUTO_TUNE, true);
+        card.addView(navBtn(autoTune
+                ? "Sintonizar pelo número: ligado"
+                : "Sintonizar pelo número: desligado",
+                () -> {
+                    prefs.edit().putBoolean(
+                            TvPlus.KEY_AUTO_TUNE, !autoTune)
+                            .apply();
+                    buildHomeHub(homeDecision());
+                }));
+        return card;
+    }
+
+    /**
+     * Abre o Samsung TV Plus (POST TVPLUS, reserva
+     * ed.apps.launch) e tenta sintonizar pelo número.
+     */
+    private void openTvPlusChannel(int number,
+                                   StatusSink sink) {
+        vibrate();
+        TvPlus.Channel channel = TvPlus.byNumber(number);
+        String label = channel == null
+                ? "canal " + number : channel.label();
+        sink.show("Abrindo o Samsung TV Plus na TV"
+                + (number > 0 ? " e tentando o " + label
+                        : "") + "…", MUT);
+        final String ip = tvIp;
+        new Thread(() -> {
+            int code = Scanner.launchApp(ip, TvPlus.APP_ID);
+            Diag.log("tvplus", "abrir TVPLUS via POST"
+                    + " /applications/TVPLUS: HTTP " + code);
+            boolean opened = code >= 200 && code < 300;
+            if (!opened) {
+                WsClient client = ws;
+                boolean sent = client != null
+                        && client.isOpen() && wsPaired
+                        && client.sendText(SamsungProtocol
+                                .appLaunchMessage(
+                                        TvPlus.APP_ID));
+                Diag.log("tvplus", "reserva ed.apps.launch"
+                        + " TVPLUS: "
+                        + (sent ? "enviado" : "sem conexão"));
+                opened = sent;
+            }
+            final boolean ok = opened;
+            postUi(() -> {
+                if (!ok) {
+                    sink.show("Não consegui abrir o Samsung"
+                            + " TV Plus agora. Confira se a TV"
+                            + " está ligada/conectada e tente"
+                            + " de novo, ou abra o TV Plus pelo"
+                            + " Início da TV.", BAD);
+                    return;
+                }
+                boolean autoTune = prefs.getBoolean(
+                        TvPlus.KEY_AUTO_TUNE, true);
+                if (number > 0 && autoTune) {
+                    sink.show("TV Plus abrindo; em alguns"
+                            + " segundos tento sintonizar o "
+                            + label + " pelo número. Se não"
+                            + " cair nele, selecione na tela"
+                            + " da TV.", MUT);
+                    ui.postDelayed(() -> {
+                        for (String key
+                                : TvPlus.tuneKeys(number)) {
+                            sendKey(key);
+                        }
+                        Diag.log("tvplus", "sintonia tentada"
+                                + " canal " + number
+                                + " (sem confirmação da TV)");
+                    }, 4000);
+                } else {
+                    sink.show("Samsung TV Plus aberto na TV"
+                            + " ✓ Escolha o canal na tela dela.",
+                            OK);
+                }
+            });
+        }, "tvplus-open").start();
+    }
+
     private LinearLayout nowPlayingSummaryCard(
             boolean castPlaying) {
         LinearLayout card = card();
@@ -3853,6 +4054,7 @@ public class MainActivity extends Activity {
         dpad.addView(buttonRow(left, ok, right));
         dpad.addView(buttonRow(spacer(), down, spacer()));
         root.addView(dpad);
+        root.addView(touchpadCard());
 
         LinearLayout vol = card();
         vol.addView(sectionLabel("Volume e canal"));
@@ -3893,6 +4095,48 @@ public class MainActivity extends Activity {
     // YouTube; barra real arrastável só se o renderizador
     // DLNA/UPnP da TV responder com posição válida. Sem isso,
     // barra indeterminada + texto honesto. Nunca inventa.
+
+    /**
+     * Touchpad (v3.10.0): deslizar = setas com aceleração,
+     * toque = OK, dois dedos = Voltar, segurar = Opções
+     * (KEY_TOOLS). D-pad continua acima, acessível.
+     */
+    private LinearLayout touchpadCard() {
+        LinearLayout card = card();
+        card.addView(sectionLabel("Touchpad"));
+        TouchpadGestures.Sensitivity sensitivity =
+                TouchpadGestures.Sensitivity.parse(
+                        prefs.getString(
+                                TouchpadGestures
+                                        .KEY_SENSITIVITY, null));
+        card.addView(text("Deslize para navegar (setas),"
+                + " toque para OK, dois dedos para voltar,"
+                + " pressione e segure para opções."
+                + " Sensibilidade: " + sensitivity.label()
+                + " (muda em Configurações avançadas).",
+                13, MUT, false));
+        TouchpadView pad = new TouchpadView(this,
+                dp(sensitivity.stepDp), key -> {
+                    vibrate();
+                    Diag.log("touchpad", "tecla " + key);
+                    sendKey(key);
+                });
+        LinearLayout.LayoutParams padLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        dp(220));
+        padLp.topMargin = dp(LayoutGrid.SPACE_SM);
+        pad.setLayoutParams(padLp);
+        card.addView(pad);
+        card.addView(buttonRow(
+                navBtn("← Voltar", () -> sendKey(
+                        TouchpadGestures.KEY_RETURN)),
+                navBtn("OK", () -> sendKey(
+                        TouchpadGestures.KEY_ENTER)),
+                navBtn("Opções", () -> sendKey(
+                        TouchpadGestures.KEY_TOOLS))));
+        return card;
+    }
 
     private LinearLayout tvNowPlayingCard() {
         LinearLayout card = card();
@@ -4462,6 +4706,7 @@ public class MainActivity extends Activity {
                 lastOrganizeStatusColor, false);
         statusCard.addView(manageStatusView);
         root.addView(statusCard);
+        root.addView(tvKeysCard());
 
         // Fila em andamento (guia do item atual).
         if (organizeQueue != null
@@ -5016,6 +5261,25 @@ public class MainActivity extends Activity {
                 .apply();
     }
 
+    /** Teclas da TV num cartão só (Gerenciar/Organizar). */
+    private LinearLayout tvKeysCard() {
+        LinearLayout card = card();
+        card.addView(sectionLabel("Teclas da TV"));
+        card.addView(buttonRow(spacer(),
+                manageKeyBtn("▲", "KEY_UP", BTN), spacer()));
+        card.addView(buttonRow(
+                manageKeyBtn("◀", "KEY_LEFT", BTN),
+                manageKeyBtn("OK", "KEY_ENTER", ACC),
+                manageKeyBtn("▶", "KEY_RIGHT", BTN)));
+        card.addView(buttonRow(spacer(),
+                manageKeyBtn("▼", "KEY_DOWN", BTN), spacer()));
+        card.addView(buttonRow(
+                manageKeyBtn("← Voltar", "KEY_RETURN", BTN),
+                manageKeyBtn("⌂ Início", "KEY_HOME", BTN),
+                manageKeyBtn("Menu", "KEY_MENU", BTN)));
+        return card;
+    }
+
     private void showManageScreen() {
         showManageScreen(null);
     }
@@ -5105,22 +5369,10 @@ public class MainActivity extends Activity {
                 queueBtn("✖ Cancelar fila", v -> cancelInstallQueue()),
                 queueBtn("🔍 Verificar pendentes",
                         v -> verifyPendingInstalls(this::setManageStatus))));
-        TextView confirmInfo = text("Confirmar na TV (quando a página do "
-                + "app abrir): setas até Instalar e o OK grande.", 13, MUT, false);
-        confirmInfo.setPadding(0, dp(LayoutGrid.SPACE_MD), 0, dp(LayoutGrid.SPACE_SM));
-        install.addView(confirmInfo);
-        install.addView(buttonRow(spacer(),
-                manageKeyBtn("▲", "KEY_UP", BTN), spacer()));
-        Button bigOk = manageKeyBtn("OK — confirmar Instalar na TV",
-                "KEY_ENTER", OK);
-        bigOk.setTextSize(15);
-        install.addView(buttonRow(manageKeyBtn("◀", "KEY_LEFT", BTN),
-                bigOk, manageKeyBtn("▶", "KEY_RIGHT", BTN)));
-        install.addView(buttonRow(spacer(),
-                manageKeyBtn("▼", "KEY_DOWN", BTN), spacer()));
-        install.addView(buttonRow(
-                manageKeyBtn("← Voltar", "KEY_RETURN", BTN),
-                manageKeyBtn("⌂ Início", "KEY_HOME", BTN)));
+        install.addView(text("Confirmar na TV (quando a página"
+                + " do app abrir): use as teclas do cartão"
+                + " \"Teclas da TV\" no topo desta tela —"
+                + " setas até Instalar e OK.", 13, MUT, false));
         root.addView(install);
 
         // ---- Loja na TV + digitar busca (passos numerados, v1.4)
@@ -5132,7 +5384,7 @@ public class MainActivity extends Activity {
                 + "veja o que aparece na tela da TV — depois me conte "
                 + "qual funcionou; a antiga tentativa KEY_CONTENTS saiu "
                 + "na v1.6 porque não apareceu nada na sua TV).\n"
-                + "2. Na TV, use as setas aqui embaixo até o ícone de busca "
+                + "2. Na TV, use as setas do cartão Teclas da TV (topo) até o ícone de busca "
                 + "(lupa) e aperte OK para abrir o campo de texto.\n"
                 + "3. Digite o nome do app aqui no celular e toque em "
                 + "Enviar texto pra TV. ⚠️ O texto só aparece na TV se o "
@@ -5169,16 +5421,6 @@ public class MainActivity extends Activity {
         store.addView(buttonRow(
                 queueBtn("✅ Apareceu", v -> selfReportStore(true)),
                 queueBtn("❌ Não apareceu", v -> selfReportStore(false))));
-        store.addView(buttonRow(spacer(),
-                manageKeyBtn("▲", "KEY_UP", BTN), spacer()));
-        store.addView(buttonRow(manageKeyBtn("◀", "KEY_LEFT", BTN),
-                manageKeyBtn("OK", "KEY_ENTER", ACC),
-                manageKeyBtn("▶", "KEY_RIGHT", BTN)));
-        store.addView(buttonRow(spacer(),
-                manageKeyBtn("▼", "KEY_DOWN", BTN), spacer()));
-        store.addView(buttonRow(
-                manageKeyBtn("← Voltar", "KEY_RETURN", BTN),
-                manageKeyBtn("⌂ Início", "KEY_HOME", BTN)));
         EditText typeInput = new EditText(this);
         typeInput.setHint("Nome do app pra buscar… (ex.: globoplay)");
         typeInput.setHintTextColor(MUT);
@@ -5217,7 +5459,7 @@ public class MainActivity extends Activity {
         TextView unInfo = text("A Samsung não deixa desinstalar por comando de fora; "
                 + "é pelo menu da própria TV — mas dá pra fazer tudo daqui:\n"
                 + "1. Abra a tela Apps na TV (tentativas no cartão acima).\n"
-                + "2. Use as setas aqui embaixo pra ir até o app que você "
+                + "2. Use as setas do cartão Teclas da TV (topo) pra ir até o app que você "
                 + "baixou (não aperte OK ainda).\n"
                 + "3. Toque em Segurar OK — deve abrir um menu sobre o app.\n"
                 + "4. Com as setas, escolha Excluir e confirme com OK. "
@@ -5232,13 +5474,6 @@ public class MainActivity extends Activity {
                 14, TXT, false);
         unInfo.setPadding(0, dp(LayoutGrid.SPACE_SM), 0, dp(LayoutGrid.SPACE_MD));
         uninstall.addView(unInfo);
-        uninstall.addView(buttonRow(spacer(),
-                manageKeyBtn("▲", "KEY_UP", BTN), spacer()));
-        uninstall.addView(buttonRow(manageKeyBtn("◀", "KEY_LEFT", BTN),
-                manageKeyBtn("OK", "KEY_ENTER", ACC),
-                manageKeyBtn("▶", "KEY_RIGHT", BTN)));
-        uninstall.addView(buttonRow(spacer(),
-                manageKeyBtn("▼", "KEY_DOWN", BTN), spacer()));
         Button hold = button("👆 Segurar OK — menu do app", ACC);
         hold.setOnClickListener(v -> holdOk(this::setManageStatus));
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
@@ -5247,9 +5482,9 @@ public class MainActivity extends Activity {
         hlp.bottomMargin = dp(LayoutGrid.SPACE_MD);
         hold.setLayoutParams(hlp);
         uninstall.addView(hold);
-        uninstall.addView(buttonRow(
-                manageKeyBtn("← Voltar", "KEY_RETURN", BTN),
-                manageKeyBtn("⌂ Início", "KEY_HOME", BTN)));
+        uninstall.addView(navBtn("🧹 Organizar minha TV"
+                + " (escolher app e confirmar exclusão)",
+                this::showOrganizeScreen));
         root.addView(uninstall);
 
         root.addView(diagButton());
@@ -12387,6 +12622,39 @@ public class MainActivity extends Activity {
         });
         autoSearchCard.addView(autoSearchToggle);
         root.addView(autoSearchCard);
+        // Touchpad: sensibilidade persistida (v3.10.0).
+        LinearLayout touchpadCard = card();
+        touchpadCard.addView(sectionLabel("Touchpad do"
+                + " Controle"));
+        TouchpadGestures.Sensitivity sensitivity =
+                TouchpadGestures.Sensitivity.parse(
+                        prefs.getString(
+                                TouchpadGestures
+                                        .KEY_SENSITIVITY, null));
+        touchpadCard.addView(text("Deslizar no touchpad do"
+                + " Controle Samsung vira setas na TV."
+                + " Sensibilidade maior = deslize mais curto"
+                + " por passo.", 13, MUT, false));
+        Button sensitivityBtn = button("Sensibilidade: "
+                + sensitivity.label() + " (tocar p/ trocar)",
+                BTN);
+        LinearLayout.LayoutParams sensLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        sensLp.topMargin = dp(LayoutGrid.SPACE_MD);
+        sensitivityBtn.setLayoutParams(sensLp);
+        sensitivityBtn.setOnClickListener(v -> {
+            TouchpadGestures.Sensitivity next =
+                    sensitivity.next();
+            prefs.edit().putString(
+                    TouchpadGestures.KEY_SENSITIVITY,
+                    next.name()).apply();
+            Diag.log("touchpad", "sensibilidade=" + next);
+            showSettingsScreen();
+        });
+        touchpadCard.addView(sensitivityBtn);
+        root.addView(touchpadCard);
         // Apps da TV.
         LinearLayout tvAppsCard = card();
         tvAppsCard.addView(sectionLabel("Aplicativos da TV"));
@@ -13015,12 +13283,19 @@ public class MainActivity extends Activity {
                     sink.show(prefix + "Canal − ✓", OK);
                     break;
                 case CHANNEL_NUMBER:
-                    for (char digit : String.valueOf(cmd.number).toCharArray()) {
-                        sendKey("KEY_" + digit);
+                    if ("Samsung TV Plus".equals(cmd.appName)) {
+                        sink.show(prefix + "Abrindo o Samsung"
+                                + " TV Plus no canal "
+                                + cmd.number + "…", MUT);
+                        openTvPlusChannel(cmd.number, sink);
+                    } else {
+                        for (char digit : String.valueOf(cmd.number).toCharArray()) {
+                            sendKey("KEY_" + digit);
+                        }
+                        sendKey("KEY_ENTER");
+                        sink.show(prefix + "Indo para o canal " + cmd.number
+                                + " ✓", OK);
                     }
-                    sendKey("KEY_ENTER");
-                    sink.show(prefix + "Indo para o canal " + cmd.number
-                            + " ✓", OK);
                     break;
                 case KEY:
                     sendKey(cmd.key);

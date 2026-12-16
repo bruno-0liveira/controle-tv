@@ -112,6 +112,9 @@ public final class VoiceCommands {
         APPS.add(new AppAlias("Plex", "3201512006963", "plex"));
         APPS.add(new AppAlias("Jellyfin", TvApps.JELLYFIN_ID,
                 "jellyfin", "jeli fin", "jelifin"));
+        APPS.add(new AppAlias("Samsung TV Plus", "TVPLUS",
+                "samsung tv plus", "tv plus", "tv pulse",
+                "pulse"));
         APPS.add(new AppAlias("Deezer", "121299000101", "deezer", "dizer"));
         APPS.add(new AppAlias("Telecine", "3201604009182", "telecine"));
         APPS.add(new AppAlias("Discovery+", "3201803015944",
@@ -713,6 +716,20 @@ public final class VoiceCommands {
         }
         AppAlias app = findApp(n);
 
+        // v3.10: "coloca no canal 2042 do TV Plus" antes de
+        // vídeo/app genérico.
+        if (has(n, "tv plus", "tv pulse", "pulse")
+                && n.contains("canal")) {
+            int tvPlusNum = spokenNumber(n);
+            if (tvPlusNum > 0) {
+                return new Command(Type.CHANNEL_NUMBER,
+                        "Samsung TV Plus", "TVPLUS", null,
+                        1, tvPlusNum, null,
+                        "canal " + tvPlusNum
+                                + " do Samsung TV Plus");
+            }
+        }
+
         // v3.3: modo cinema / sleep timer antes de tudo
         // ("desliga em 30 minutos" não é desligar agora).
         if (Cinema.isCinemaPhrase(n)) {
@@ -912,6 +929,37 @@ public final class VoiceCommands {
                 return new Command(Type.KEY, null, null,
                         "KEY_STOP", 1, -1, null,
                         "parar na TV");
+            }
+        }
+
+        // Fonte/HDMI/menu/início com frase natural (v3.10.0,
+        // paridade prática com o microfone do controle).
+        if (app == null) {
+            for (int hdmi = 1; hdmi <= 4; hdmi++) {
+                if (has(n, "hdmi " + hdmi,
+                        "hdmi" + hdmi,
+                        "entrada " + hdmi)) {
+                    return new Command(Type.KEY, null, null,
+                            "KEY_HDMI" + hdmi, 1, -1, null,
+                            "trocar para HDMI " + hdmi);
+                }
+            }
+            if (has(n, "trocar fonte", "troca fonte",
+                    "mudar fonte", "muda fonte", "fonte",
+                    "entrada", "trocar entrada")) {
+                return new Command(Type.KEY, null, null,
+                        "KEY_SOURCE", 1, -1, null,
+                        "trocar fonte/entrada");
+            }
+            if (has(n, "abrir menu", "abre menu", "menu")) {
+                return new Command(Type.KEY, null, null,
+                        "KEY_MENU", 1, -1, null, "abrir menu");
+            }
+            if (has(n, "tela inicial", "ir para inicio",
+                    "vai para inicio", "home", "inicio")) {
+                return new Command(Type.KEY, null, null,
+                        "KEY_HOME", 1, -1, null,
+                        "ir para a tela inicial");
             }
         }
 

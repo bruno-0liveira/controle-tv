@@ -1,4 +1,4 @@
-# Funcionalidades — onde fica e como foi verificada (v3.9.0 — CastControl)
+# Funcionalidades — onde fica e como foi verificada (v3.10.0 — CastControl)
 
 Auditoria da v3.2.0; **desduplicação da v3.9.0** (pedido do
 Bruno: "muitas funções duplicadas, tanto no controle quanto
@@ -9,7 +9,7 @@ aparelho selecionado; **Assistir** = listas guardadas;
 **Configurações** = ajustes/rede/perfil. Atalho só de
 navegação (um botão), nunca o cartão inteiro duplicado.
 Verificação: **JVM** = teste automatizado em
-`android/tests/TestMain.java` (475 testes); **manual** = só
+`android/tests/TestMain.java` (493 testes); **manual** = só
 confirma no aparelho do Bruno (TV/Chromecast reais).
 
 | Função | Onde fica | Verificação |
@@ -31,7 +31,11 @@ confirma no aparelho do Bruno (TV/Chromecast reais).
 | **Otimizar TV**: checklist guiado (atualizar software, Smart Hub automático, atalhos, recomendações/anúncios, modo de imagem, energia/sensor, cache, reiniciar) com abrir tela certa + teclas, feito/pular persistido e resumo; sem alterar configuração por comando | junto do Organizar minha TV | JVM (OptimizeTv) + manual |
 | **Jellyfin** (appId relatado 3202007021208, Tizen 6+): sonda/instalação guiada/abertura/voz "abrir Jellyfin"; precisa servidor Jellyfin em outro aparelho da rede (`http://IP-do-servidor:8096`); 404 = indisponível na região/modelo, buscar manualmente na loja | grade/Organizar/voz | JVM (catálogo/404) + manual na TV real |
 | Instalar/desinstalar guiado/teclado da TV/loja | Configurações avançadas → Aplicativos da TV | manual |
-| Voz pt-BR (contexto Samsung/Chromecast; "pausa a TV", "continua", "avança", "retrocede", "volta o vídeo") | botão mic em todas as telas | JVM (parser) + manual |
+| Voz pt-BR (contexto Samsung/Chromecast; "pausa a TV", "continua", "avança", "retrocede", "volta o vídeo", fonte/HDMI 1–4, menu, tela inicial) | botão mic em todas as telas | JVM (parser) + manual |
+| **Touchpad** Samsung: deslizar=setas c/ aceleração/debounce, toque=OK, 2 dedos=Voltar, segurar=Opções (`KEY_TOOLS`); D-pad mantido | Controle (Samsung); sensibilidade em Configurações avançadas | JVM (TouchpadGestures) + manual na TV real |
+| **Samsung TV Plus**: canais curados iniciais Brasil, busca, favoritos; abre `TVPLUS` (POST, reserva `ed.apps.launch`) e tenta sintonizar por número (desativável, sem confirmação da TV); sem grade ao vivo; voz "abre o Samsung TV Plus"/"Pulse", "coloca no canal X do TV Plus" | Início (Samsung selecionada) | JVM (TvPlus/voz) + manual na TV real |
+| **Alexa na TV** (guia): ativar Alexa/login Amazon/Voice Wake-up; limite Bluetooth/LAN explícito | Configurações → Aparelhos e rede | manual |
+| Teclas da TV em Gerenciar apps: um D-pad só (eram 3 repetidos) | topo de Gerenciar apps | manual |
 | Perfil, tema, lembretes, atualização, TMDB, diagnóstico | Configurações | JVM + manual |
 | Aparelho automático (liga/desliga) | Configurações → Aparelhos e rede | JVM + manual |
 | Migração de dados legados, rolagem preservada | automática / todas as telas | JVM |
