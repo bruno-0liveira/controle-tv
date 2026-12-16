@@ -1,8 +1,8 @@
 {
-  "versionCode": 28,
-  "versionName": "3.7.0",
-  "apkUrl": "https://github.com/bruno-0liveira/controle-tv/releases/download/v3.7.0/controle-tv-bruno.apk",
-  "sha256": "206b73d64a37a8ce264ce81ac1fea443e40ae95c49f0237ea909a559db04512c",
-  "sizeBytes": 320070,
-  "notes": "Busca automática de aparelhos na tela inicial: ao abrir o Início, o CastControl procura sozinho a TV Samsung em toda a rede Wi-Fi e o Chromecast, com um único botão Buscar aparelhos para forçar na hora. Instala por cima, sem perder dados."
+  "versionCode": 29,
+  "versionName": "3.8.0",
+  "apkUrl": "https://github.com/bruno-0liveira/controle-tv/releases/download/v3.8.0/controle-tv-bruno.apk",
+  "sha256": "3e3aa9d7a92cc44195e38c655bba3fe0ab842737f6cb855c0a20a9a3d6ffcfa6",
+  "sizeBytes": 328262,
+  "notes": "Lista de aparelhos no Início: a busca automática exibe todas as TVs Samsung e Chromecasts encontrados na rede e você toca num item para selecionar onde assistir. Seleção guardada, um só aparelho disponível seleciona sozinho, aparelho salvo que não respondeu continua na lista como indisponível (TV pode ser ligada por Wake-on-LAN dali) e segunda TV/Chromecast entra sem apagar pareamento do primeiro. Instala por cima, sem perder dados."
 }

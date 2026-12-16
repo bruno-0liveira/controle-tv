@@ -35,6 +35,8 @@ public final class DiagnosticsText {
         /** Null = apps do celular ainda não verificados. */
         public String phoneApps;
         public boolean castSelected;
+        /** v3.8.0: lista de aparelhos salvos (sem IP/MAC). */
+        public String devicesSummary;
         /** Null = nada tocando no Chromecast. */
         public String castMediaSummary;
         public int tvAppsCount;
@@ -83,6 +85,10 @@ public final class DiagnosticsText {
                         ? "aplicativos abrem no celular p/ transmitir"
                         : "aplicativos abrem na televisão")
           .append(")\n");
+        if (s.devicesSummary != null) {
+            sb.append("Aparelhos salvos: ")
+              .append(s.devicesSummary).append('\n');
+        }
         if (s.castMediaSummary != null) {
             sb.append("Mídia no Chromecast: ")
               .append(s.castMediaSummary).append('\n');

@@ -4,6 +4,43 @@ Registro das versões até a v3.5.1, quando o aplicativo se chamava **Controle T
 
 ---
 
+## v3.8.0 — lista de aparelhos no início, usuário seleciona
+
+- Pedido do Bruno: "Refatore para exibir no início a lista
+  de aparelhos encontrados, o usuário seleciona." A busca
+  automática da v3.7.0 (ao abrir/voltar/periódico + botão
+  único **🔍 Buscar aparelhos**) agora alimenta uma **lista
+  tocável** no Início com todas as TVs Samsung e
+  Chromecasts encontrados/salvos, atualizando ao vivo sem
+  piscar (redesenha só quando a lista visível muda, rolagem
+  preservada). Tocar num item seleciona; a seleção persiste
+  e vale para todo o app (contexto de apps, voz, controle).
+  Um só aparelho disponível continua selecionando sozinho.
+- Vários aparelhos salvos (`domain/DeviceList`): registro
+  persistente semeado do cadastro antigo sem perda (chaves
+  antigas viram espelho do ativo de cada tipo). Segunda TV
+  Samsung aparece selecionável sem roubar cadastro/
+  pareamento da primeira — token por MAC (`token_mac_…`,
+  com espelho legado por IP) e pin por MAC/IP, por aparelho;
+  idem vários Chromecasts (pin por IP, seleção persistida,
+  sessão só do selecionado). IP novo do conhecido acompanha
+  migrando token/pin; outra TV herdando IP antigo não herda
+  cadastro (MAC manda). Esquecer em Configurações apaga só
+  aquele aparelho e promove outro salvo do mesmo tipo.
+- Indisponível sem sumir: salvo que não respondeu continua
+  no fim da lista, esmaecido e não selecionável por toque
+  (evita selecionar por engano); tocar explica e, numa TV
+  com MAC conhecido, oferece **Ligar TV (Wake-on-LAN)**.
+  Durante a busca, "procurando…" sem trocar a seleção até
+  responder. Ordem estável: disponíveis (TVs antes de
+  Chromecasts, nome/IP), procurando, indisponíveis;
+  selecionar não move o item. Linhas ≥64dp com descrição
+  acessível (estado/selecionado), pt-BR, temas mantidos.
+- Diagnóstico registra a lista (contagens/selecionado) com
+  IPs mascarados e sem tokens/MACs. 441 testes JVM
+  (16 novos de DeviceList). `update.json` v3.8.0 na main;
+  falta a Release manual v3.8.0 com o APK.
+
 ## v3.7.0 — busca automática de aparelhos na tela inicial
 
 - Pedido do Bruno: "na tela de início, põe para ele buscar

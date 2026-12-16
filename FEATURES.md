@@ -1,14 +1,15 @@
-# Funcionalidades — onde fica e como foi verificada (v3.7.0 — CastControl)
+# Funcionalidades — onde fica e como foi verificada (v3.8.0 — CastControl)
 
 Auditoria da v3.2.0, atualizada na v3.3.0: cada função tem **um lugar canônico**.
 Verificação: **JVM** = teste automatizado em
-`android/tests/TestMain.java` (425 testes); **manual** = só
+`android/tests/TestMain.java` (441 testes); **manual** = só
 confirma no aparelho do Bruno (TV/Chromecast reais).
 
 | Função | Onde fica | Verificação |
 |---|---|---|
-| Identificar TV/Chromecast (primeiro, seletor se os dois) | Início | JVM (DeviceHome) + manual |
+| **Lista de aparelhos encontrados** (todas as TVs Samsung + Chromecasts, usuário toca para selecionar; seleção persiste e vale p/ todo o app; salvo que não respondeu fica indisponível sem selecionar por engano, TV com Wake-on-LAN dali; ordem estável disponíveis TV>Chromecast, indisponíveis no fim) | Início | JVM (DeviceList: registro/migração/casamento/ordem/seleção/textos) + manual |
 | **Busca automática de aparelhos** (varredura Samsung na sub-rede + mDNS Chromecast ao abrir/voltar/periódico, botão único **🔍 Buscar aparelhos**) | Início (interruptor em Configurações avançadas) | JVM (AutoDiscovery: quando buscar/debounce/adoção/IP novo) + manual na rede real |
+| Várias TVs/Chromecasts salvos (2ª TV selecionável, pareamento/token/pin por aparelho, esquecer só um) | Início + Configurações → Aparelhos e rede | JVM (DeviceList upsert/migração) + manual nas duas TVs |
 | Navegar/buscar/assistir, catálogo, apps do selecionado | Início | JVM + manual |
 | YouTube busca/resultados/Minhas buscas | Início e Assistir (mesma lista) | JVM + manual |
 | Fila, favoritos ★, já assistidos, recentes | Assistir | JVM (fila/favoritos) + manual |
@@ -31,7 +32,7 @@ confirma no aparelho do Bruno (TV/Chromecast reais).
 | Lembrete de jogo (aparelho/antecedência/editar) | Configurações → Lembretes + voz | JVM + manual |
 | Novidades do perfil (~diária) | Configurações → Perfil | JVM; precisa chave TMDB |
 | Modo cinema + sleep timer | Início e Controle + voz | JVM + manual |
-| Esquecer TV/Chromecast | Configurações → Aparelhos e rede | manual |
+| Esquecer TV/Chromecast (só o ativo; outros salvos ficam) | Configurações → Aparelhos e rede | JVM (DeviceList.remove) + manual |
 
 ## Removido/mesclado na v3.2.0
 

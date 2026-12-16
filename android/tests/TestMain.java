@@ -15,6 +15,7 @@ import com.bruno.controletv.catalog.Catalog;
 import com.bruno.controletv.catalog.Favorites;
 import com.bruno.controletv.catalog.PlaybackQueue;
 import com.bruno.controletv.domain.DeviceHome;
+import com.bruno.controletv.domain.DeviceList;
 import com.bruno.controletv.domain.UserName;
 import com.bruno.controletv.profile.DeclaredPrefs;
 import com.bruno.controletv.update.UpdateManifest;
@@ -1225,9 +1226,9 @@ public class TestMain {
 
 
         // --- v2.1 versionamento (pedido do Bruno: controle maior)
-        check(AppVersion.VERSION_NAME.equals("3.7.0")
-                && AppVersion.VERSION_CODE == 28
-                && AppVersion.label().contains("3.7.0"),
+        check(AppVersion.VERSION_NAME.equals("3.8.0")
+                && AppVersion.VERSION_CODE == 29
+                && AppVersion.label().contains("3.8.0"),
                 "versao v2.1: nome semantico + codigo");
         check(AppVersion.compare("2.1.0", "2.0") > 0
                 && AppVersion.compare("2.0", "2.0.0") == 0
@@ -1237,8 +1238,8 @@ public class TestMain {
                 "versao v2.1: comparacao semantica");
         java.util.List<AppVersion.Entry> changelog =
                 AppVersion.changelog();
-        boolean changelogOk = changelog.size() == 28
-                && changelog.get(0).versionName.equals("3.7.0")
+        boolean changelogOk = changelog.size() == 29
+                && changelog.get(0).versionName.equals("3.8.0")
                 && changelog.get(changelog.size() - 1).versionName
                         .equals("1.0");
         for (int i = 1; i < changelog.size(); i++) {
@@ -1250,10 +1251,10 @@ public class TestMain {
         check(changelogOk
                 && AppVersion.changelogText().contains("v1.0")
                 && AppVersion.shareText("TV Samsung: teste")
-                        .contains("3.7.0"),
+                        .contains("3.8.0"),
                 "versao v2.1: historico completo e ordenado");
         UpdateManifest legacyManifest = UpdateManifest.parse(
-                "{\"versionName\":\"3.7.1\",\"versionCode\":29,"
+                "{\"versionName\":\"3.8.1\",\"versionCode\":30,"
                 + "\"apkUrl\":\"https://exemplo.com/app.apk\","
                 + "\"sha256\":\"" + "b".repeat(64) + "\","
                 + "\"notes\":\"novidades\"}");
@@ -2341,7 +2342,7 @@ public class TestMain {
                 && Settings.showCastControls(true, true)
                 && !Settings.showCastControls(true, false),
                 "v3.0 controles pelo contexto do aparelho");
-        check(AppVersion.changelog().get(10).versionCode == 18,
+        check(AppVersion.changelog().get(11).versionCode == 18,
                 "v3.0 historico preservado");
 
 
@@ -2822,9 +2823,9 @@ public class TestMain {
         check(UpdateManifest.MAX_APK_BYTES
                         == 20L * 1024 * 1024,
                 "v3.3 update teto de tamanho saneado");
-        check(AppVersion.VERSION_CODE == 28
-                && "3.7.0".equals(AppVersion.VERSION_NAME),
-                "v3.7.0 versionamento 3.7.0 codigo 28");
+        check(AppVersion.VERSION_CODE == 29
+                && "3.8.0".equals(AppVersion.VERSION_NAME),
+                "v3.8.0 versionamento 3.8.0 codigo 29");
 
         // --- v3.3 auditoria logica: mute nao confirmado
         AdGuard.Machine adMachine = new AdGuard.Machine();
@@ -2918,7 +2919,7 @@ public class TestMain {
                 "v3.6 nome CastControl, APK e repo compativeis");
         check(AppInfo.NAME.equals(SamsungProtocol.CLIENT_NAME)
                 && AppVersion.shareText(null)
-                        .startsWith("CastControl v3.7.0")
+                        .startsWith("CastControl v3.8.0")
                 && Profile.reportText(
                         java.util.Collections.emptyList(), 30,
                         System.currentTimeMillis())
@@ -3007,7 +3008,7 @@ public class TestMain {
         diag36.crashReport = "falha de teste";
         diag36.logSnapshot = "registro de teste";
         String diagText36 = DiagnosticsText.build(diag36);
-        check(diagText36.startsWith("CastControl v3.7.0")
+        check(diagText36.startsWith("CastControl v3.8.0")
                 && diagText36.contains("ip=192.168.*.*")
                 && !diagText36.contains("192.168.0.50")
                 && diagText36.contains("n\u00e3o verificado ainda")
@@ -3170,6 +3171,182 @@ public class TestMain {
                 && AutoDiscovery.SEARCH_WINDOW_MS
                         > AutoDiscovery.CAST_WINDOW_MS,
                 "v3.7 lista com teto e janelas de tempo");
+
+
+        // --- v3.8.0 lista de aparelhos no Inicio (DeviceList)
+        check(AppVersion.VERSION_CODE == 29
+                && "3.8.0".equals(AppVersion.VERSION_NAME),
+                "v3.8.0 versionamento 3.8.0 codigo 29");
+        java.util.List<DeviceList.Entry> reg38 =
+                DeviceList.seedFromLegacy("192.168.0.50",
+                        "AA:BB:CC:DD:EE:FF", "TV da Sala",
+                        "192.168.0.30", "Sala");
+        check(reg38.size() == 2
+                && reg38.get(0).isTv()
+                && reg38.get(0).id.contains("AA:BB")
+                && !reg38.get(1).isTv()
+                && DeviceList.seedFromLegacy(null, null, null,
+                        null, null).isEmpty(),
+                "v3.8 migracao semeia TV+Chromecast do legado");
+        check(DeviceList.initialSelection(reg38, null,
+                        DeviceList.Kind.CHROMECAST)
+                        .equals(reg38.get(1).id)
+                && DeviceList.initialSelection(reg38,
+                        reg38.get(0).id,
+                        DeviceList.Kind.CHROMECAST)
+                        .equals(reg38.get(0).id)
+                && DeviceList.initialSelection(reg38, "sumiu",
+                        null).equals(reg38.get(0).id),
+                "v3.8 selecao inicial guardada/lembrada/primeira");
+        // Segunda TV entra sem roubar a primeira.
+        DeviceList.Upsert secondTv = DeviceList.upsert(reg38,
+                DeviceList.tvEntry("TV do Quarto", "UN55MU6100",
+                        "192.168.0.60", "11:22:33:44:55:66"));
+        check(secondTv.created && reg38.size() == 3
+                && "192.168.0.50".equals(reg38.get(0).ip)
+                && DeviceList.countOfKind(reg38,
+                        DeviceList.Kind.SAMSUNG) == 2,
+                "v3.8 segunda TV selecionavel sem roubar cadastro");
+        // IP novo da conhecida (mesmo MAC) atualiza, id estavel.
+        String idTvSala = reg38.get(0).id;
+        DeviceList.Upsert movedTv = DeviceList.upsert(reg38,
+                DeviceList.tvEntry("TV da Sala", "UN65BU8000",
+                        "192.168.0.70", "aa-bb-cc-dd-ee-ff"));
+        check(!movedTv.created
+                && "192.168.0.50".equals(movedTv.oldIp)
+                && "192.168.0.70".equals(movedTv.entry.ip)
+                && idTvSala.equals(movedTv.entry.id)
+                && reg38.size() == 3,
+                "v3.8 IP novo mesmo MAC atualiza mantendo id");
+        // Outra TV herdando IP antigo nao herda cadastro.
+        DeviceList.Upsert heirTv = DeviceList.upsert(reg38,
+                DeviceList.tvEntry("TV Vizinha", "UN43AU7700",
+                        "192.168.0.50", "22:33:44:55:66:77"));
+        check(heirTv.created && reg38.size() == 4
+                && "192.168.0.70".equals(reg38.get(0).ip),
+                "v3.8 MAC diferente no IP antigo vira outra TV");
+        // Chromecast: mesmo nome IP novo atualiza; outro entra.
+        DeviceList.Upsert movedCast = DeviceList.upsert(reg38,
+                DeviceList.castEntry("sala", "Chromecast",
+                        "192.168.0.31"));
+        DeviceList.Upsert secondCast = DeviceList.upsert(reg38,
+                DeviceList.castEntry("Quarto", "Chromecast",
+                        "192.168.0.32"));
+        check(!movedCast.created
+                && "192.168.0.30".equals(movedCast.oldIp)
+                && secondCast.created
+                && DeviceList.countOfKind(reg38,
+                        DeviceList.Kind.CHROMECAST) == 2,
+                "v3.8 Chromecast IP novo/outro na lista");
+        // Persistencia ida e volta + lixo tolerado.
+        java.util.List<DeviceList.Entry> reg38b =
+                DeviceList.decode(DeviceList.encode(reg38)
+                        + "\nlixo\tsem\tcampos");
+        check(reg38b.size() == reg38.size()
+                && reg38b.get(0).id.equals(idTvSala)
+                && "TV da Sala".equals(reg38b.get(0).name)
+                && DeviceList.decode(null).isEmpty()
+                && DeviceList.decode("").isEmpty(),
+                "v3.8 registro encode/decode sem perda");
+        // Lista: disponiveis (TV antes de Cast), depois
+        // procurando, indisponivel por ultimo; ordem estavel.
+        java.util.Set<String> avail38 =
+                new java.util.HashSet<>(java.util.Arrays.asList(
+                        secondCast.entry.id, secondTv.entry.id));
+        java.util.Set<String> unavail38 =
+                new java.util.HashSet<>(java.util.Arrays.asList(
+                        idTvSala));
+        java.util.List<DeviceList.Entry> list38 =
+                DeviceList.displayList(reg38, avail38,
+                        unavail38, false, secondTv.entry.id);
+        check(list38.get(0).id.equals(secondTv.entry.id)
+                && list38.get(0).selected
+                && list38.get(1).id.equals(secondCast.entry.id)
+                && list38.get(list38.size() - 1).id
+                        .equals(idTvSala)
+                && list38.get(list38.size() - 1).availability
+                        == DeviceList.Availability.UNAVAILABLE,
+                "v3.8 ordem disponiveis TV>Cast, indisponivel fim");
+        java.util.List<DeviceList.Entry> searching38 =
+                DeviceList.displayList(reg38,
+                        java.util.Collections.emptySet(),
+                        unavail38, true, idTvSala);
+        check(searching38.stream().allMatch(e ->
+                        e.availability
+                                == DeviceList.Availability
+                                        .SEARCHING)
+                && !DeviceList.selectable(searching38.get(0)),
+                "v3.8 durante busca salvo mostra procurando");
+        check(DeviceList.selectable(list38.get(0))
+                && !DeviceList.selectable(
+                        list38.get(list38.size() - 1))
+                && DeviceList.chipText(list38.get(0), false)
+                        .contains("Selecionado")
+                && DeviceList.chipText(
+                        list38.get(list38.size() - 1), false)
+                        .contains("não respondeu")
+                && DeviceList.actionText(
+                        list38.get(list38.size() - 1))
+                        .contains("opções"),
+                "v3.8 selecionavel x indisponivel e textos");
+        // Selecao: mantem respondendo/procurando; some -> cede
+        // p/ disponivel; sem selecao um disponivel assume.
+        check(DeviceList.resolveSelection(list38,
+                        secondTv.entry.id, null, null)
+                        .equals(secondTv.entry.id)
+                && DeviceList.resolveSelection(list38, idTvSala,
+                        DeviceList.Kind.CHROMECAST, null)
+                        .equals(secondCast.entry.id)
+                && DeviceList.resolveSelection(list38, null,
+                        null, DeviceList.Kind.SAMSUNG)
+                        .equals(secondTv.entry.id)
+                && DeviceList.resolveSelection(searching38,
+                        idTvSala, null, null).equals(idTvSala),
+                "v3.8 resolucao selecao anti-flap e um-sozinho");
+        check(DeviceList.renderKey(list38, false).equals(
+                        DeviceList.renderKey(
+                                DeviceList.displayList(reg38,
+                                        avail38, unavail38,
+                                        false, secondTv.entry.id),
+                                false))
+                && !DeviceList.renderKey(list38, false).equals(
+                        DeviceList.renderKey(list38, true)),
+                "v3.8 renderKey estavel sem piscar");
+        check(DeviceList.contentDescription(list38.get(0))
+                        .contains("selecionado")
+                && DeviceList.contentDescription(
+                        list38.get(list38.size() - 1))
+                        .contains("não respondeu")
+                && DeviceList.unavailableText(
+                        list38.get(list38.size() - 1))
+                        .contains("continua salvo")
+                && DeviceList.summaryLine(reg38,
+                        secondTv.entry.id)
+                        .contains("selecionado: TV Samsung")
+                && !DeviceList.summaryLine(reg38, null)
+                        .contains("192.168")
+                && !DeviceList.summaryLine(reg38, null)
+                        .contains("AA:BB"),
+                "v3.8 acessibilidade e resumo sem IP/MAC");
+        check(DeviceList.remove(reg38, heirTv.entry.id) != null
+                && DeviceList.byId(reg38, heirTv.entry.id)
+                        == null
+                && DeviceList.remove(reg38, "nada") == null
+                && "devices_registry_v380".equals(
+                        DeviceList.KEY_REGISTRY),
+                "v3.8 esquecer remove so aquele aparelho");
+        // Modelo igual sem MAC e ambiguo: nao chuta casamento.
+        java.util.List<DeviceList.Entry> amb38 =
+                new java.util.ArrayList<>(java.util.Arrays.asList(
+                        DeviceList.tvEntry("TV A", "UN65BU8000",
+                                "192.168.0.10", null),
+                        DeviceList.tvEntry("TV B", "UN65BU8000",
+                                "192.168.0.11", null)));
+        DeviceList.Upsert ambUp = DeviceList.upsert(amb38,
+                DeviceList.tvEntry("TV C", "UN65BU8000",
+                        "192.168.0.12", null));
+        check(ambUp.created && amb38.size() == 3,
+                "v3.8 mesmo modelo ambiguo nao casa por chute");
 
         System.out.println("TODOS OS " + checks + " TESTES PASSARAM");
     }

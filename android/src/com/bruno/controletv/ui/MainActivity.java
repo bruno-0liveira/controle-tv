@@ -30,6 +30,7 @@ import com.bruno.controletv.domain.Format;
 import com.bruno.controletv.domain.Cinema;
 import com.bruno.controletv.domain.DeviceContext;
 import com.bruno.controletv.domain.DeviceHome;
+import com.bruno.controletv.domain.DeviceList;
 import com.bruno.controletv.domain.PhoneApps;
 import com.bruno.controletv.domain.RetryPolicy;
 import com.bruno.controletv.domain.Settings;
@@ -425,7 +426,6 @@ public class MainActivity extends Activity {
     // identificado vira destaque; os dois = seletor grande).
     private LinearLayout homeHeroView;
     private LinearLayout homeHubView;
-    private boolean homeForceChooser;
     private int homeProbeGen;
     private boolean homeSearching;
     private Boolean homeTvAvailable;
@@ -457,6 +457,17 @@ public class MainActivity extends Activity {
             new java.util.HashSet<>();
     private int homeFoundTvCount;
     private int homeFoundCastCount;
+    // v3.8.0: lista de aparelhos do Início — registro de
+    // várias TVs/Chromecasts salvos, o usuário seleciona.
+    private java.util.List<DeviceList.Entry> deviceRegistry =
+            new ArrayList<>();
+    private String selectedDeviceId;
+    private final java.util.Set<String> homeAvailableIds =
+            new java.util.HashSet<>();
+    private final java.util.Set<String> homeUnavailableIds =
+            new java.util.HashSet<>();
+    private final java.util.Set<String> homeFoundIdsThisRound =
+            new java.util.HashSet<>();
     private long lastManualHomeChoiceMs;
     private long lastHomeLightProbeMs;
     // v3.1: atualização automática (manifesto + download +
@@ -556,6 +567,10 @@ public class MainActivity extends Activity {
                 prefs.getString(DeviceHome.KEY_CHOICE, ""));
         autoSearchHome = prefs.getBoolean(
                 AutoDiscovery.KEY_AUTO_SEARCH, true);
+        // v3.8.0: registro de aparelhos (várias TVs/
+        // Chromecasts); primeira vez semeia do cadastro
+        // antigo sem perda e guarda a seleção.
+        loadDeviceRegistry();
         lastUpdateStatusColor = MUT;
         lastHomeStatusColor = MUT;
         adAutoMute = prefs.getBoolean("ad_auto_mute", true);
@@ -1882,13 +1897,12 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Início-hub (v3.1, pedidos do Bruno): identifica primeiro
-     * televisão ou Chromecast; um só conectado vira destaque
-     * automático, os dois mostram "Onde você quer assistir?".
-     * Depois de identificar, exibe somente as funções e o
-     * conteúdo do aparelho selecionado — controles rápidos,
-     * apps, lista de vídeos, minhas buscas e catálogo — para
-     * navegar já no Home. Nada do outro aparelho aparece.
+     * Início-hub: a busca automática encontra os aparelhos e
+     * a lista deles aparece no início para o usuário
+     * selecionar (v3.8.0; um só disponível seleciona sozinho).
+     * Abaixo da lista, somente as funções e o conteúdo do
+     * aparelho selecionado — controles rápidos, apps, lista
+     * de vídeos, minhas buscas e catálogo.
      */
     private void showHomeScreen(boolean probe) {
         currentRenderer = () -> showHomeScreen(false);
@@ -1985,21 +1999,62 @@ public class MainActivity extends Activity {
         if (tvIp == null) { toast("Nenhuma TV salva."); return; }
         new AlertDialog.Builder(this)
                 .setTitle("Esquecer a TV?")
-                .setMessage("Apaga TV salva, pareamento e pin "
+                .setMessage("Apaga esta TV salva, o pareamento e o pin dela "
                         + "deste celular. Para usar de novo, "
                         + "procure os aparelhos e aceite o "
                         + "pareamento na tela da TV.")
                 .setNegativeButton("Cancelar", null)
                 .setPositiveButton("Esquecer", (d, w) -> {
+                    // v3.8.0: esquece só esta TV (registro,
+                    // token e pin dela); outra TV salva fica
+                    // intacta e vira a ativa.
+                    DeviceList.Entry active = null;
+                    for (DeviceList.Entry e : deviceRegistry) {
+                        if (e.isTv() && tvIp != null
+                                && tvIp.equals(e.ip)) {
+                            active = e;
+                            break;
+                        }
+                    }
                     SecretStore.remove(prefs, "token_" + tvIp);
+                    if (tvMac != null) {
+                        SecretStore.remove(prefs,
+                                "token_mac_" + tvMac);
+                    }
                     prefs.edit().remove("pin_tv_" + tvMac)
-                            .remove("pin_tv_" + tvIp)
-                            .remove("tv_ip").remove("tv_mac")
-                            .remove("tv_model").apply();
+                            .remove("pin_tv_" + tvIp).apply();
                     disconnectWs();
+                    if (active != null) {
+                        DeviceList.remove(deviceRegistry,
+                                active.id);
+                        homeAvailableIds.remove(active.id);
+                        homeUnavailableIds.remove(active.id);
+                        if (active.id.equals(
+                                selectedDeviceId)) {
+                            selectedDeviceId = null;
+                        }
+                    }
                     tvIp = null; tvMac = null; tvModel = null;
                     wsPaired = false;
-                    Diag.log("app", "TV esquecida pelo Bruno");
+                    persistDeviceRegistry();
+                    syncActiveDevicesFromRegistry();
+                    if (selectedDeviceId == null
+                            && !deviceRegistry.isEmpty()) {
+                        selectedDeviceId =
+                                deviceRegistry.get(0).id;
+                    }
+                    persistSelectedDevice();
+                    if (tvIp == null) {
+                        prefs.edit().remove("tv_ip")
+                                .remove("tv_mac")
+                                .remove("tv_model").apply();
+                    } else {
+                        persistTv();
+                    }
+                    Diag.log("app", "TV esquecida pelo Bruno; "
+                            + DeviceList.summaryLine(
+                                    deviceRegistry,
+                                    selectedDeviceId));
                     showSettingsScreen();
                 }).show();
     }
@@ -2011,18 +2066,55 @@ public class MainActivity extends Activity {
         }
         new AlertDialog.Builder(this)
                 .setTitle("Esquecer o Chromecast?")
-                .setMessage("Apaga o Chromecast salvo e o pin "
+                .setMessage("Apaga este Chromecast salvo e o pin dele "
                         + "deste celular. Ele volta ao procurar "
                         + "aparelhos no Wi-Fi.")
                 .setNegativeButton("Cancelar", null)
                 .setPositiveButton("Esquecer", (d, w) -> {
+                    // v3.8.0: esquece só este Chromecast;
+                    // outro salvo fica intacto e vira o ativo.
+                    DeviceList.Entry active = null;
+                    for (DeviceList.Entry e : deviceRegistry) {
+                        if (!e.isTv() && castIp != null
+                                && castIp.equals(e.ip)) {
+                            active = e;
+                            break;
+                        }
+                    }
                     prefs.edit().remove("pin_cast_" + castIp)
-                            .remove("cast_ip")
-                            .remove("cast_name").apply();
+                            .apply();
                     if (castClient != null) castClient.close();
                     castClient = null;
+                    if (active != null) {
+                        DeviceList.remove(deviceRegistry,
+                                active.id);
+                        homeAvailableIds.remove(active.id);
+                        homeUnavailableIds.remove(active.id);
+                        if (active.id.equals(
+                                selectedDeviceId)) {
+                            selectedDeviceId = null;
+                        }
+                    }
                     castIp = null; castName = null;
-                    Diag.log("app", "Chromecast esquecido");
+                    persistDeviceRegistry();
+                    syncActiveDevicesFromRegistry();
+                    if (selectedDeviceId == null
+                            && !deviceRegistry.isEmpty()) {
+                        selectedDeviceId =
+                                deviceRegistry.get(0).id;
+                    }
+                    persistSelectedDevice();
+                    if (castIp == null) {
+                        prefs.edit().remove("cast_ip")
+                                .remove("cast_name").apply();
+                        setCastSelected(false);
+                    } else {
+                        persistCast();
+                    }
+                    Diag.log("app", "Chromecast esquecido; "
+                            + DeviceList.summaryLine(
+                                    deviceRegistry,
+                                    selectedDeviceId));
                     showSettingsScreen();
                 }).show();
     }
@@ -2242,185 +2334,277 @@ public class MainActivity extends Activity {
         return card;
     }
 
-    private DeviceHome.Decision homeDecision() {
-        boolean searching = homeSearching
-                && !Boolean.TRUE.equals(homeTvAvailable)
-                && !Boolean.TRUE.equals(homeCastAvailable);
-        return DeviceHome.decide(searching,
-                Boolean.TRUE.equals(homeTvAvailable),
-                Boolean.TRUE.equals(homeCastAvailable),
-                homeFirstIdentified, homeRememberedChoice);
+    // ---------------- v3.8.0: lista de aparelhos ------------
+
+    /**
+     * Carrega o registro de aparelhos salvos; na primeira
+     * abertura da v3.8.0 semeia do cadastro antigo (uma TV +
+     * um Chromecast) sem perda. As chaves antigas da TV/Chromecast
+     * continuam como espelho do aparelho ativo de cada tipo,
+     * para todo o resto do app seguir funcionando igual.
+     */
+    private void loadDeviceRegistry() {
+        try {
+            deviceRegistry = DeviceList.decode(prefs.getString(
+                    DeviceList.KEY_REGISTRY, ""));
+            if (deviceRegistry.isEmpty()
+                    && (tvIp != null || castIp != null)) {
+                deviceRegistry = DeviceList.seedFromLegacy(
+                        tvIp, tvMac, tvModel, castIp, castName);
+                persistDeviceRegistry();
+                Diag.log("inicio", "registro de aparelhos "
+                        + "semeado do cadastro antigo: "
+                        + DeviceList.summaryLine(deviceRegistry,
+                                null));
+            }
+            DeviceList.Kind remembered =
+                    homeRememberedChoice
+                            == DeviceHome.Device.CHROMECAST
+                            ? DeviceList.Kind.CHROMECAST
+                            : homeRememberedChoice
+                                    == DeviceHome.Device.SAMSUNG
+                                    ? DeviceList.Kind.SAMSUNG
+                                    : (castSelected
+                                            ? DeviceList.Kind
+                                                    .CHROMECAST
+                                            : null);
+            selectedDeviceId = DeviceList.initialSelection(
+                    deviceRegistry,
+                    prefs.getString(DeviceList.KEY_SELECTED,
+                            null),
+                    remembered);
+            syncActiveDevicesFromRegistry();
+        } catch (Throwable e) {
+            Diag.logError("inicio",
+                    "carregar registro de aparelhos falhou", e);
+            if (deviceRegistry == null) {
+                deviceRegistry = new ArrayList<>();
+            }
+        }
     }
 
-    /** Desenha destaque/seletor/estado vazio (com debounce). */
+    private void persistDeviceRegistry() {
+        try {
+            prefs.edit().putString(DeviceList.KEY_REGISTRY,
+                    DeviceList.encode(deviceRegistry)).apply();
+        } catch (Throwable e) {
+            Diag.logError("inicio",
+                    "salvar registro de aparelhos falhou", e);
+        }
+    }
+
+    private void persistSelectedDevice() {
+        try {
+            SharedPreferences.Editor e = prefs.edit();
+            if (selectedDeviceId != null) {
+                e.putString(DeviceList.KEY_SELECTED,
+                        selectedDeviceId);
+            } else {
+                e.remove(DeviceList.KEY_SELECTED);
+            }
+            e.apply();
+        } catch (Throwable ex) {
+            Diag.logError("inicio",
+                    "salvar aparelho selecionado falhou", ex);
+        }
+    }
+
+    /**
+     * Espelho ativo: tvIp/tvMac/tvModel = TV selecionada (ou a
+     * primeira salva, para contexto/WoL) e castIp/castName =
+     * Chromecast selecionado (ou o primeiro salvo). É o que
+     * mantém voz, apps por contexto, controle e pareamento
+     * apontando para o aparelho certo sem reescrever o app.
+     */
+    private void syncActiveDevicesFromRegistry() {
+        DeviceList.Entry sel = DeviceList.byId(deviceRegistry,
+                selectedDeviceId);
+        DeviceList.Entry tv = sel != null && sel.isTv() ? sel
+                : DeviceList.firstOfKind(deviceRegistry,
+                        DeviceList.Kind.SAMSUNG);
+        if (tv != null && tv.ip != null) {
+            tvIp = tv.ip;
+            if (tv.mac != null) tvMac = tv.mac;
+            if (tv.name != null) tvModel = tv.name;
+            else if (tv.model != null) tvModel = tv.model;
+        }
+        DeviceList.Entry cast = sel != null && !sel.isTv() ? sel
+                : DeviceList.firstOfKind(deviceRegistry,
+                        DeviceList.Kind.CHROMECAST);
+        if (cast != null && cast.ip != null) {
+            castIp = cast.ip;
+            if (cast.name != null) castName = cast.name;
+        }
+    }
+
+    /** Lista de exibição atual (ordem/disponibilidade/seleção). */
+    private java.util.List<DeviceList.Entry> homeDeviceList() {
+        return DeviceList.displayList(deviceRegistry,
+                homeAvailableIds, homeUnavailableIds,
+                homeSearchActive || homeSearching,
+                selectedDeviceId);
+    }
+
+    private DeviceList.Kind selectedKind() {
+        DeviceList.Entry sel = DeviceList.byId(deviceRegistry,
+                selectedDeviceId);
+        return sel == null ? null : sel.kind;
+    }
+
+    private DeviceHome.Decision homeDecision() {
+        java.util.List<DeviceList.Entry> list = homeDeviceList();
+        boolean tvAvailable = DeviceList.anyAvailable(list,
+                DeviceList.Kind.SAMSUNG);
+        boolean castAvailable = DeviceList.anyAvailable(list,
+                DeviceList.Kind.CHROMECAST);
+        boolean searching = (homeSearching || homeSearchActive)
+                && !tvAvailable && !castAvailable;
+        DeviceList.Kind kind = selectedKind();
+        DeviceHome.Device remembered = kind != null
+                ? (kind == DeviceList.Kind.CHROMECAST
+                        ? DeviceHome.Device.CHROMECAST
+                        : DeviceHome.Device.SAMSUNG)
+                : homeRememberedChoice;
+        return DeviceHome.decide(searching, tvAvailable,
+                castAvailable, homeFirstIdentified, remembered);
+    }
+
+    /**
+     * Desenha a lista de aparelhos encontrados/salvos no
+     * Início (v3.8.0): o usuário toca num item para selecionar.
+     * Só redesenha quando a chave da lista muda (sem piscar,
+     * sem perder rolagem/foco a cada achado repetido); ao
+     * redesenhar, preserva a posição de rolagem da tela.
+     */
     private void renderHomeHero(boolean force) {
         if (homeHeroView == null || !onHomeScreen) return;
-        DeviceHome.Decision decision = homeDecision();
+        java.util.List<DeviceList.Entry> list = homeDeviceList();
+        String key = DeviceList.renderKey(list,
+                homeSearchActive || homeSearching)
+                + "|" + homeSearchNoWifi;
         long now = System.currentTimeMillis();
-        if (!force && !DeviceHome.shouldRender(homeRenderKey,
-                decision, homeLastChangeMs, now)) {
+        if (!force && key.equals(homeRenderKey)) return;
+        // Anti-flap: mudança nova dentro da janela espera,
+        // exceto sair de "procurando" ou lista vazia->cheia.
+        if (!force && homeRenderKey != null
+                && !homeRenderKey.startsWith("buscando|")
+                && now - homeLastChangeMs
+                        < DeviceHome.DEBOUNCE_MS
+                && !list.isEmpty()) {
+            ui.postDelayed(() -> renderHomeHero(false),
+                    DeviceHome.DEBOUNCE_MS);
             return;
         }
-        homeRenderKey = decision.renderKey();
+        homeRenderKey = key;
         homeLastChangeMs = now;
+        final int scrollY = homeScrollView != null
+                ? homeScrollView.getScrollY() : 0;
         homeHeroView.removeAllViews();
-        switch (decision.presence) {
-            case SEARCHING: {
-                LinearLayout card = card();
+        if (list.isEmpty()) {
+            LinearLayout card = card();
+            if (homeSearchActive || homeSearching) {
                 ProgressBar spinner = new ProgressBar(this);
                 LinearLayout.LayoutParams slp =
-                        new LinearLayout.LayoutParams(dp(40), dp(40));
+                        new LinearLayout.LayoutParams(dp(40),
+                                dp(40));
                 slp.gravity = Gravity.CENTER_HORIZONTAL;
                 spinner.setLayoutParams(slp);
                 card.addView(spinner);
-                TextView label = text("Buscando aparelhos na rede...",
-                        18, TXT, true);
+                TextView label = text(
+                        "Buscando aparelhos na rede...", 18, TXT,
+                        true);
                 label.setGravity(Gravity.CENTER);
                 label.setPadding(0, dp(LayoutGrid.SPACE_MD), 0, 0);
                 card.addView(label);
-                TextView hint = text("Identificando televisão "
-                        + "ou Chromecast na sua rede — o primeiro "
-                        + "que responder vira o destaque.",
-                        13, MUT, false);
+                TextView hint = text("Procurando televisão "
+                        + "Samsung e Chromecast na sua rede — "
+                        + "os encontrados aparecem aqui para "
+                        + "você selecionar.", 13, MUT, false);
                 hint.setGravity(Gravity.CENTER);
                 card.addView(hint);
-                homeHeroView.addView(card);
-                break;
-            }
-            case NONE: {
-                LinearLayout card = card();
+            } else {
                 card.addView(sectionLabel("Aparelhos"));
                 card.addView(text(homeSearchNoWifi
                         ? "Sem Wi-Fi agora. Conecte o celular "
                                 + "no mesmo Wi-Fi da televisão e "
                                 + "do Chromecast e toque em "
                                 + "\"Buscar aparelhos\" acima."
-                        : "Nenhum aparelho conhecido respondeu "
+                        : "Nenhum aparelho encontrado na rede "
                                 + "agora. Confira se a televisão "
                                 + "ou o Chromecast estão ligados "
                                 + "e no mesmo Wi-Fi do celular e "
                                 + "toque em \"Buscar aparelhos\" "
                                 + "acima para tentar de novo.",
                         15, TXT, false));
-                homeHeroView.addView(card);
-                break;
             }
-            case BOTH: {
-                homeHeroView.addView(sectionLabel(
-                        "Onde você quer assistir?"));
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                View tvCard = homeDeviceCard(
-                        DeviceHome.Device.SAMSUNG, decision);
-                View castCard = homeDeviceCard(
-                        DeviceHome.Device.CHROMECAST, decision);
-                row.setGravity(Gravity.FILL_VERTICAL);
-                LinearLayout.LayoutParams lp1 =
-                        new LinearLayout.LayoutParams(0,
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                1f);
-                lp1.rightMargin = dp(LayoutGrid.GRID_GAP_DP);
-                tvCard.setLayoutParams(lp1);
-                castCard.setLayoutParams(
-                        new LinearLayout.LayoutParams(0,
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                1f));
-                row.addView(tvCard);
-                row.addView(castCard);
-                homeHeroView.addView(row);
-                break;
-            }
-            default: {
-                homeHeroView.addView(homeDeviceCard(
-                        decision.selected, decision));
-                TextView auto = text("Identificado "
-                        + "automaticamente — é o único conectado "
-                        + "agora.", 12, MUT, false);
-                auto.setPadding(dp(LayoutGrid.SPACE_XS), 0, 0, dp(LayoutGrid.SPACE_SM));
-                homeHeroView.addView(auto);
-                // Trocar só se o outro também estiver salvo.
-                boolean otherSaved =
-                        decision.selected
-                                == DeviceHome.Device.SAMSUNG
-                                ? castIp != null : tvIp != null;
-                if (otherSaved) {
-                    homeHeroView.addView(navBtn("Trocar aparelho",
-                            () -> {
-                                homeForceChooser = true;
-                                homeRenderKey = null;
-                                renderHomeHero(true);
-                            }));
-                }
-                break;
+            homeHeroView.addView(card);
+        } else {
+            homeHeroView.addView(sectionLabel(
+                    "Aparelhos na rede"));
+            TextView hint = text(
+                    "Toque num aparelho para assistir nele.",
+                    13, MUT, false);
+            hint.setPadding(dp(LayoutGrid.SPACE_XS), 0, 0,
+                    dp(LayoutGrid.SPACE_SM));
+            homeHeroView.addView(hint);
+            for (DeviceList.Entry entry : list) {
+                homeHeroView.addView(homeDeviceRow(entry));
             }
         }
-        if (homeForceChooser
-                && decision.presence != DeviceHome.Presence.BOTH
-                && tvIp != null && castIp != null
-                && decision.selected != DeviceHome.Device.NONE) {
-            // Trocar manualmente mesmo com um só respondendo.
-            homeHeroView.addView(sectionLabel(
-                    "Onde você quer assistir?"));
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            View tvCard = homeDeviceCard(
-                    DeviceHome.Device.SAMSUNG, decision);
-            View castCard = homeDeviceCard(
-                    DeviceHome.Device.CHROMECAST, decision);
-            row.setGravity(Gravity.FILL_VERTICAL);
-            LinearLayout.LayoutParams lp1 =
-                    new LinearLayout.LayoutParams(0,
-                            ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-            lp1.rightMargin = dp(LayoutGrid.GRID_GAP_DP);
-            tvCard.setLayoutParams(lp1);
-            castCard.setLayoutParams(new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-            row.addView(tvCard);
-            row.addView(castCard);
-            homeHeroView.addView(row);
+        if (homeScrollView != null && scrollY > 0) {
+            homeScrollView.post(() ->
+                    homeScrollView.scrollTo(0, scrollY));
         }
     }
 
-    /** Cartão grande de um aparelho (destaque ou seletor). */
-    private View homeDeviceCard(DeviceHome.Device device,
-                                DeviceHome.Decision decision) {
-        boolean isTv = device == DeviceHome.Device.SAMSUNG;
-        boolean selected = decision.selected == device;
-        boolean available = isTv
-                ? Boolean.TRUE.equals(homeTvAvailable)
-                : Boolean.TRUE.equals(homeCastAvailable);
-        LinearLayout card = card();
-        card.setBackground(tactileBg(
+    /** Linha tocável de um aparelho da lista (alvo ≥ 64dp). */
+    private View homeDeviceRow(DeviceList.Entry entry) {
+        boolean selected = entry.selected;
+        boolean unavailable = entry.availability
+                == DeviceList.Availability.UNAVAILABLE;
+        LinearLayout row = card();
+        row.setMinimumHeight(dp(64));
+        row.setBackground(tactileBg(
                 selected ? TONAL_GREEN : CARD,
                 Theme.CARD_RADIUS_DP, selected ? OK : BORDER));
-        card.setContentDescription((isTv ? "TV Samsung"
-                : "Chromecast") + (selected ? ", selecionado" : ""));
+        if (unavailable && !selected) row.setAlpha(0.55f);
+        row.setContentDescription(
+                DeviceList.contentDescription(entry));
+        row.setFocusable(true);
         String playing = castPlayingTitle();
-        boolean playingHere = !isTv && playing != null;
-        card.addView(chip(playingHere ? "● tocando"
-                        : available ? "● conectado"
-                        : "● não respondeu",
-                available || playingHere
+        boolean playingHere = !entry.isTv() && selected
+                && playing != null;
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        chips.addView(chip(DeviceList.chipText(entry,
+                        playingHere),
+                selected || entry.availability
+                        == DeviceList.Availability.AVAILABLE
+                        || playingHere
                         ? TONAL_GREEN : TONAL_YELLOW,
-                available || playingHere ? OK : WARN));
-        TextView deviceTitle = text(isTv ? "📺 TV Samsung"
-                        : "📡 Chromecast", 20, TXT, true);
-        UiKit.ellipsize(deviceTitle, 1);
-        card.addView(deviceTitle);
-        String name = isTv
-                ? (tvModel != null ? tvModel : "Minha TV")
-                : (castName != null ? castName : "Chromecast");
-        TextView deviceName = text(name
-                + (playingHere ? "\n▶ " + playing : "")
-                + (decision.firstIdentified == device
-                        && decision.presence
-                                == DeviceHome.Presence.BOTH
-                        ? "\nPrimeiro identificado na rede" : ""),
-                14, MUT, false);
-        UiKit.ellipsize(deviceName, 3);
-        card.addView(deviceName);
+                selected || entry.availability
+                        == DeviceList.Availability.AVAILABLE
+                        || playingHere ? OK : WARN));
+        if (selected
+                && entry.availability
+                        == DeviceList.Availability.AVAILABLE) {
+            chips.addView(chip("● conectado", TONAL_GREEN, OK));
+        }
+        row.addView(chips);
+        TextView title = text(DeviceList.title(entry), 19, TXT,
+                true);
+        UiKit.ellipsize(title, 1);
+        row.addView(title);
+        String sub = DeviceList.subtitle(entry)
+                + (playingHere ? "\n▶ " + playing : "");
+        TextView subtitle = text(sub, 14, MUT, false);
+        UiKit.ellipsize(subtitle, 2);
+        row.addView(subtitle);
+        TextView action = text(DeviceList.actionText(entry), 13,
+                selected ? OK : ACC, true);
+        action.setPadding(0, dp(LayoutGrid.SPACE_SM), 0, 0);
+        row.addView(action);
         if (selected) {
-            card.addView(chip("✓ Selecionado", ACC, ON_ACC));
             Button open = button("Abrir controle", ACC);
             LinearLayout.LayoutParams olp =
                     new LinearLayout.LayoutParams(
@@ -2428,20 +2612,20 @@ public class MainActivity extends Activity {
                             ViewGroup.LayoutParams.WRAP_CONTENT);
             olp.topMargin = dp(LayoutGrid.SPACE_MD);
             open.setLayoutParams(olp);
+            open.setContentDescription("Abrir controle de "
+                    + entry.displayName());
             open.setOnClickListener(v -> {
-                if (isTv) {
-                    safeOpenRemote(tvIp, tvMac, tvModel, true);
+                if (entry.isTv()) {
+                    safeOpenRemote(entry.ip, entry.mac,
+                            entry.displayName(), true);
                 } else {
-                    openCast(castIp, castName);
+                    openCast(entry.ip, entry.name);
                 }
             });
-            card.addView(open);
-        } else {
-            card.addView(text("Toque para assistir aqui",
-                    13, ACC, true));
+            row.addView(open);
         }
-        card.setOnClickListener(v -> selectHomeDevice(device));
-        return card;
+        row.setOnClickListener(v -> onHomeDeviceTapped(entry));
+        return row;
     }
 
     private String castPlayingTitle() {
@@ -2459,34 +2643,99 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Escolha do seletor: vale em todo o app e fica guardada. */
-    private void selectHomeDevice(DeviceHome.Device device) {
+    /** Toque num item da lista: seleciona ou explica. */
+    private void onHomeDeviceTapped(DeviceList.Entry entry) {
         try {
             vibrate();
-            homeRememberedChoice = device;
-            lastManualHomeChoiceMs =
-                    System.currentTimeMillis();
-            homeForceChooser = false;
-            prefs.edit().putString(DeviceHome.KEY_CHOICE,
-                    DeviceHome.choiceName(device)).apply();
-            boolean useCast =
-                    device == DeviceHome.Device.CHROMECAST;
-            setAutoMode(false);
-            setCastSelected(useCast);
-            if (useCast) cancelPendingSamsung();
-            Diag.log("inicio", "aparelho selecionado no Início: "
-                    + device);
-            setHomeStatus(useCast
-                    ? "Assistindo no Chromecast"
-                            + (castName != null
-                                    ? " " + castName : "") + "."
-                    : "Assistindo na TV Samsung"
-                            + (tvModel != null
-                                    ? " " + tvModel : "") + ".",
-                    OK);
-            showHomeScreen(false);
+            if (entry.selected) return;
+            if (DeviceList.selectable(entry)) {
+                selectDevice(entry.id, true);
+                return;
+            }
+            if (entry.availability
+                    == DeviceList.Availability.SEARCHING) {
+                toast("Ainda procurando " + entry.displayName()
+                        + " na rede — quando responder, toque "
+                        + "nele para selecionar.");
+                return;
+            }
+            // Indisponível: não seleciona por engano; explica
+            // e, numa TV com MAC, oferece Wake-on-LAN.
+            AlertDialog.Builder dialog =
+                    new AlertDialog.Builder(this)
+                            .setTitle(entry.displayName()
+                                    + " não respondeu")
+                            .setMessage(
+                                    DeviceList.unavailableText(
+                                            entry))
+                            .setNegativeButton("Entendi", null);
+            if (entry.isTv() && entry.mac != null) {
+                dialog.setPositiveButton(
+                        "⏻ Ligar TV (Wake-on-LAN)",
+                        (d, w) -> wakeTv(entry.mac,
+                                entry.displayName()));
+            }
+            dialog.show();
         } catch (Throwable e) {
-            Diag.logError("inicio", "selecionar aparelho falhou", e);
+            Diag.logError("inicio",
+                    "tocar aparelho da lista falhou", e);
+        }
+    }
+
+    /**
+     * Seleciona um aparelho do registro: vale para todo o app
+     * (contexto Samsung/Chromecast, voz, apps) e persiste.
+     * Trocar de TV não apaga token/pin de nenhuma: cada TV
+     * guarda os seus (token por IP/MAC, pin por MAC/IP) e o
+     * pareamento dela é pedido ao abrir o controle, se preciso.
+     */
+    private void selectDevice(String deviceId, boolean manual) {
+        try {
+            DeviceList.Entry entry = DeviceList.byId(
+                    deviceRegistry, deviceId);
+            if (entry == null) return;
+            boolean tvChanged = entry.isTv()
+                    && !entry.id.equals(selectedDeviceId);
+            selectedDeviceId = entry.id;
+            if (tvChanged && ws != null) {
+                // Comandos nunca vão para a TV anterior.
+                disconnectWs();
+            }
+            persistSelectedDevice();
+            syncActiveDevicesFromRegistry();
+            boolean useCast = !entry.isTv();
+            homeRememberedChoice = useCast
+                    ? DeviceHome.Device.CHROMECAST
+                    : DeviceHome.Device.SAMSUNG;
+            prefs.edit().putString(DeviceHome.KEY_CHOICE,
+                    DeviceHome.choiceName(homeRememberedChoice))
+                    .apply();
+            if (manual) {
+                lastManualHomeChoiceMs =
+                        System.currentTimeMillis();
+                setAutoMode(false);
+            }
+            setCastSelected(useCast);
+            if (useCast) {
+                cancelPendingSamsung();
+                ensureCastClient();
+            } else {
+                persistTv();
+            }
+            Diag.log("inicio", "aparelho selecionado"
+                    + (manual ? " pelo usuário" : " (automático)")
+                    + ": " + DeviceList.kindLabel(entry.kind)
+                    + " " + entry.displayName() + " em "
+                    + Format.maskIp(entry.ip));
+            setHomeStatus("Assistindo "
+                    + (useCast ? "no Chromecast " : "na TV ")
+                    + entry.displayName() + ".", OK);
+            homeRenderKey = null;
+            renderHomeHero(true);
+            buildHomeHub(homeDecision());
+        } catch (Throwable e) {
+            Diag.logError("inicio",
+                    "selecionar aparelho falhou", e);
         }
     }
 
@@ -2514,10 +2763,10 @@ public class MainActivity extends Activity {
      * sub-rede Wi-Fi atrás de TV Samsung (Scanner, porta
      * 8001 + /api/v2/) e descoberta mDNS _googlecast._tcp em
      * paralelo, mais a sonda rápida dos aparelhos salvos.
-     * Tudo em segundo plano; a lista/chooser atualiza ao vivo
-     * conforme encontra. Um só aparelho seleciona sozinho;
-     * os dois mostram o seletor (escolha lembrada vence);
-     * nenhum vira estado vazio com o mesmo botão de buscar.
+     * Tudo em segundo plano; a lista de aparelhos atualiza
+     * ao vivo conforme encontra e o usuário seleciona
+     * tocando num item (um só disponível seleciona sozinho;
+     * nenhum vira estado vazio com o mesmo botão de buscar).
      * Anti-flap: disponibilidade anterior só cai no fim da
      * busca, e re-busca periódica mantém o primeiro
      * identificado.
@@ -2547,6 +2796,7 @@ public class MainActivity extends Activity {
         homeFoundCastThisRound = false;
         homeFoundLabels.clear();
         homeFoundKeys.clear();
+        homeFoundIdsThisRound.clear();
         homeFoundTvCount = 0;
         homeFoundCastCount = 0;
         homeFirstIdentified = AutoDiscovery.firstIdentifiedFor(
@@ -2560,10 +2810,13 @@ public class MainActivity extends Activity {
                                 : "automática ao abrir o Início")
                 + ")");
         updateHomeSearchUi();
-        if (!Boolean.TRUE.equals(homeTvAvailable)
-                && !Boolean.TRUE.equals(homeCastAvailable)) {
+        if (homeAvailableIds.isEmpty()) {
             homeRenderKey = null;
             renderHomeHero(true);
+        } else {
+            // Anti-flap: quem respondia continua "conectado"
+            // até o fim desta busca; a lista só troca então.
+            renderHomeHero(false);
         }
         // Sonda rápida da TV salva (resposta em <1s no caso comum).
         final String savedTvIp = tvIp;
@@ -2599,7 +2852,7 @@ public class MainActivity extends Activity {
                 }
                 if (client != null && client.isConnected()) {
                     postUi(() -> homeCastFound(gen, savedCastIp,
-                            savedCastName));
+                            savedCastName, null));
                 }
             }, "home-search-cast-saved").start();
         }
@@ -2681,7 +2934,12 @@ public class MainActivity extends Activity {
         return true;
     }
 
-    /** TV Samsung achada (salva ou varredura): adota/atualiza. */
+    /**
+     * TV Samsung achada (salva ou varredura): entra/atualiza
+     * no registro e na lista — inclusive a segunda TV, que
+     * vira selecionável sem roubar cadastro/pareamento da
+     * primeira. IP novo do conhecido migra token/pin.
+     */
     private void homeTvFound(int gen, Scanner.Device device) {
         if (gen != homeSearchGen || destroyed
                 || device == null || !device.isTv()) return;
@@ -2692,64 +2950,34 @@ public class MainActivity extends Activity {
                 homeFoundLabels.add(label);
             }
         }
-        AutoDiscovery.TvAdoption adoption =
-                AutoDiscovery.decideTv(true, tvIp, tvMac, tvModel,
-                        device.ip, device.mac,
-                        device.tv.modelName,
-                        device.tv.displayName());
-        switch (adoption) {
-            case ADOPT_NEW:
-                tvIp = device.ip;
-                tvMac = device.mac;
-                tvModel = device.tv.displayName();
-                tvIdentified = true;
-                persistTv();
-                Diag.log("busca", "TV Samsung adotada da busca: "
-                        + tvModel + " em "
-                        + Format.maskIp(tvIp));
-                break;
-            case UPDATE_IP_SAME_TV: {
-                String oldIp = tvIp;
-                migrateTvSecrets(oldIp, device.ip);
-                tvIp = device.ip;
-                if (device.mac != null) tvMac = device.mac;
-                tvModel = device.tv.displayName();
-                tvIdentified = true;
-                persistTv();
-                Diag.log("busca", "IP da TV conhecida mudou: "
-                        + Format.maskIp(oldIp) + " -> "
-                        + Format.maskIp(tvIp)
-                        + " (MAC/modelo conferem; pareamento/"
-                        + "token mantidos)");
-                break;
-            }
-            case KEEP_SAME_IP: {
-                boolean changed = false;
-                if (device.mac != null
-                        && !device.mac.equals(tvMac)) {
-                    tvMac = device.mac;
-                    changed = true;
-                }
-                if (tvModel == null) {
-                    tvModel = device.tv.displayName();
-                    changed = true;
-                }
-                tvIdentified = true;
-                if (changed) persistTv();
-                break;
-            }
-            default:
-                Diag.log("busca", "outra TV Samsung na rede: "
-                        + device.tv.displayName() + " em "
-                        + Format.maskIp(device.ip)
-                        + " (mantendo a TV salva; trocar é "
-                        + "manual em Configurações)");
-                updateHomeSearchUi();
-                return;
+        DeviceList.Entry found = DeviceList.tvEntry(
+                device.tv.displayName(), device.tv.modelName,
+                device.ip, device.mac);
+        DeviceList.Upsert up = DeviceList.upsert(
+                deviceRegistry, found);
+        if (up == null) return;
+        if (up.oldIp != null) {
+            migrateTvSecrets(up.oldIp, device.ip);
+            Diag.log("busca", "IP da TV conhecida mudou: "
+                    + Format.maskIp(up.oldIp) + " -> "
+                    + Format.maskIp(device.ip)
+                    + " (pareamento/token mantidos)");
+        }
+        if (up.created) {
+            Diag.log("busca", "TV Samsung nova na lista: "
+                    + up.entry.displayName() + " em "
+                    + Format.maskIp(device.ip));
+        }
+        persistDeviceRegistry();
+        syncActiveDevicesFromRegistry();
+        if (up.entry.id.equals(selectedDeviceId)) {
+            tvIdentified = true;
+            persistTv();
         }
         homeFoundTvThisRound = true;
         homeTvAvailable = true;
         tvUnreachable = false;
+        markHomeAvailable(up.entry);
         markHomeFirstIdentified(DeviceHome.Device.SAMSUNG);
         updateHomeSearchUi();
         renderHomeHero(false);
@@ -2757,19 +2985,18 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Chromecast achado (mDNS ou salvo conectado): adota o
-     * primeiro se não houver salvo; mesmo nome em IP novo
-     * atualiza mantendo o pin; outro não substitui o salvo.
-     * Retorna true se é o Chromecast conhecido/adotado.
+     * Chromecast achado (mDNS ou salvo conectado): entra/
+     * atualiza no registro e na lista — inclusive outro
+     * Chromecast da casa, selecionável sem substituir o
+     * salvo. Só conecta no selecionado/ativo (não rouba a
+     * sessão de outro). Retorna true se registrou.
      */
     private boolean homeCastFound(int gen, String ip,
-                                  String friendly) {
+                                  String friendly,
+                                  String model) {
         if (destroyed || ip == null) return false;
         boolean currentSearch = gen == homeSearchGen
                 && homeSearchActive;
-        // Fora da busca (mDNS tardio ou scanner das
-        // Configurações) também adota/atualiza; só a seleção
-        // do Início é que espera estar no Início.
         String name = friendly != null && !friendly.isEmpty()
                 ? friendly : "Chromecast";
         String label = "📡 " + name;
@@ -2779,51 +3006,33 @@ public class MainActivity extends Activity {
                 homeFoundLabels.add(label);
             }
         }
-        AutoDiscovery.CastAdoption adoption =
-                AutoDiscovery.decideCast(castIp, castName, ip,
-                        friendly);
-        switch (adoption) {
-            case ADOPT_NEW:
-                castIp = ip;
-                castName = name;
-                persistCast();
-                ensureCastClient();
-                Diag.log("busca",
-                        "Chromecast adotado da busca: " + castName
-                                + " em " + Format.maskIp(ip));
-                break;
-            case UPDATE_IP_SAME_CAST: {
-                String oldIp = castIp;
-                migrateCastPin(oldIp, ip);
-                castIp = ip;
-                castName = name;
-                persistCast();
-                ensureCastClient();
-                Diag.log("busca", "IP do Chromecast conhecido "
-                        + "mudou: " + Format.maskIp(oldIp)
-                        + " -> " + Format.maskIp(ip)
-                        + " (mesmo nome; pin mantido)");
-                break;
-            }
-            case KEEP_SAME_IP:
-                if (friendly != null
-                        && !friendly.equals(castName)) {
-                    castName = friendly;
-                    persistCast();
-                }
-                ensureCastClient();
-                break;
-            default:
-                Diag.log("busca", "outro Chromecast na rede: "
-                        + name + " em " + Format.maskIp(ip)
-                        + " (mantendo o salvo)");
-                updateHomeSearchUi();
-                return false;
+        DeviceList.Entry found = DeviceList.castEntry(name,
+                model, ip);
+        DeviceList.Upsert up = DeviceList.upsert(
+                deviceRegistry, found);
+        if (up == null) return false;
+        if (up.oldIp != null) {
+            migrateCastPin(up.oldIp, ip);
+            Diag.log("busca", "IP do Chromecast conhecido "
+                    + "mudou: " + Format.maskIp(up.oldIp)
+                    + " -> " + Format.maskIp(ip)
+                    + " (pin mantido)");
+        }
+        if (up.created) {
+            Diag.log("busca", "Chromecast novo na lista: "
+                    + name + " em " + Format.maskIp(ip));
+        }
+        persistDeviceRegistry();
+        syncActiveDevicesFromRegistry();
+        if (ip.equals(castIp)) {
+            persistCast();
+            ensureCastClient();
         }
         if (currentSearch) {
             homeFoundCastThisRound = true;
         }
         homeCastAvailable = true;
+        markHomeAvailable(up.entry);
         markHomeFirstIdentified(DeviceHome.Device.CHROMECAST);
         updateHomeSearchUi();
         renderHomeHero(false);
@@ -2831,13 +3040,21 @@ public class MainActivity extends Activity {
             maybeFinishHomeSearch(gen);
         } else if (onHomeScreen) {
             // Achado tardio do mDNS, busca já encerrada:
-            // atualiza destaque/seleção ao vivo.
+            // atualiza lista/seleção ao vivo.
             applyHomeDecision();
             homeRenderKey = null;
             renderHomeHero(true);
             buildHomeHub(homeDecision());
         }
         return true;
+    }
+
+    /** Marca aparelho como respondendo agora (lista ao vivo). */
+    private void markHomeAvailable(DeviceList.Entry entry) {
+        if (entry == null) return;
+        homeAvailableIds.add(entry.id);
+        homeUnavailableIds.remove(entry.id);
+        homeFoundIdsThisRound.add(entry.id);
     }
 
     private void markHomeFirstIdentified(
@@ -2865,7 +3082,16 @@ public class MainActivity extends Activity {
         homeSearchActive = false;
         homeSearching = false;
         // Histerese: só agora quem não respondeu nesta busca
-        // deixa de contar como conectado.
+        // deixa de contar como conectado — e continua na
+        // lista como indisponível, sem sumir.
+        homeAvailableIds.clear();
+        homeAvailableIds.addAll(homeFoundIdsThisRound);
+        homeUnavailableIds.clear();
+        for (DeviceList.Entry e : deviceRegistry) {
+            if (!homeAvailableIds.contains(e.id)) {
+                homeUnavailableIds.add(e.id);
+            }
+        }
         homeTvAvailable = homeFoundTvThisRound;
         homeCastAvailable = homeFoundCastThisRound;
         tvUnreachable = tvIp != null && !homeFoundTvThisRound;
@@ -2875,9 +3101,8 @@ public class MainActivity extends Activity {
                 + "ms: " + homeFoundTvCount + " TV(s) Samsung, "
                 + homeFoundCastCount + " Chromecast(s)"
                 + (homeSearchNoWifi ? ", sem Wi-Fi" : "")
-                + "; conhecidos respondendo: tv="
-                + homeTvAvailable + " chromecast="
-                + homeCastAvailable);
+                + "; lista: " + DeviceList.summaryLine(
+                        deviceRegistry, selectedDeviceId));
         updateHomeSearchUi();
         applyHomeDecision();
         homeRenderKey = null;
@@ -2958,17 +3183,33 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Aplica a decisão do Início à seleção do app: um só =
-     * automático; os dois = pré-seleção pela escolha lembrada
-     * (manual recente não é trocada à toa) sem tirar o seletor.
+     * Aplica a resolução da seleção (DeviceList): um só
+     * disponível seleciona sozinho; seleção que sumiu cede
+     * para um disponível só com a busca terminada; escolha
+     * manual recente de aparelho respondendo nunca é trocada.
      */
     private void applyHomeDecision() {
+        java.util.List<DeviceList.Entry> list = homeDeviceList();
+        DeviceList.Kind remembered = selectedKind();
+        DeviceList.Kind first = homeFirstIdentified
+                == DeviceHome.Device.CHROMECAST
+                ? DeviceList.Kind.CHROMECAST
+                : homeFirstIdentified
+                        == DeviceHome.Device.SAMSUNG
+                        ? DeviceList.Kind.SAMSUNG : null;
+        String resolved = DeviceList.resolveSelection(list,
+                selectedDeviceId, remembered, first);
         DeviceHome.Decision decision = homeDecision();
-        Diag.log("inicio", "identificação: tv="
-                + homeTvAvailable + " chromecast="
-                + homeCastAvailable + " primeiro="
-                + homeFirstIdentified + " -> "
-                + decision.presence + "/" + decision.selected);
+        Diag.log("inicio", "lista de aparelhos: "
+                + DeviceList.summaryLine(deviceRegistry,
+                        selectedDeviceId)
+                + " -> " + decision.presence + "/"
+                + decision.selected);
+        if (resolved != null
+                && !resolved.equals(selectedDeviceId)) {
+            selectDevice(resolved, false);
+            return;
+        }
         if (decision.selected == DeviceHome.Device.NONE) return;
         boolean useCast = decision.selected
                 == DeviceHome.Device.CHROMECAST;
@@ -3042,27 +3283,19 @@ public class MainActivity extends Activity {
 
     /**
      * Chromecast achado na rede (mDNS) fora da busca completa
-     * (ex.: scanner das Configurações): adota se não houver
-     * salvo, atualiza IP do conhecido, não substitui por outro.
+     * (ex.: scanner das Configurações): registra na lista e
+     * resolve a seleção (seleciona sozinho se for o único
+     * disponível; nunca rouba de um selecionado respondendo).
      */
-    private boolean adoptCastFound(String ip, String friendly) {
+    private boolean adoptCastFound(String ip, String friendly,
+                                   String model) {
         if (ip == null) return false;
-        AutoDiscovery.CastAdoption adoption =
-                AutoDiscovery.decideCast(castIp, castName, ip,
-                        friendly);
-        if (adoption
-                == AutoDiscovery.CastAdoption.IGNORE_DIFFERENT_CAST
-                || adoption == AutoDiscovery.CastAdoption.IGNORE) {
-            return false;
+        boolean registered = homeCastFound(homeSearchGen, ip,
+                friendly, model);
+        if (registered && !homeSearchActive) {
+            applyHomeDecision();
         }
-        boolean known = homeCastFound(homeSearchGen, ip, friendly);
-        if (known && !Boolean.TRUE.equals(homeTvAvailable)
-                && !homeSearchActive) {
-            setAutoMode(true);
-            setCastSelected(true);
-            cancelPendingSamsung();
-        }
-        return known;
+        return registered;
     }
 
     private void homeProbeResult(int gen,
@@ -3075,6 +3308,30 @@ public class MainActivity extends Activity {
             tvUnreachable = !available && tvIp != null;
         } else {
             homeCastAvailable = available;
+        }
+        // Sonda leve só verifica o aparelho ativo de cada
+        // tipo: atualiza a disponibilidade dele na lista sem
+        // condenar os outros salvos (a busca completa faz isso).
+        DeviceList.Entry active = DeviceList.firstOfKind(
+                deviceRegistry,
+                device == DeviceHome.Device.SAMSUNG
+                        ? DeviceList.Kind.SAMSUNG
+                        : DeviceList.Kind.CHROMECAST);
+        DeviceList.Entry sel = DeviceList.byId(deviceRegistry,
+                selectedDeviceId);
+        if (sel != null
+                && ((device == DeviceHome.Device.SAMSUNG)
+                        == sel.isTv())) {
+            active = sel;
+        }
+        if (active != null) {
+            if (available) {
+                homeAvailableIds.add(active.id);
+                homeUnavailableIds.remove(active.id);
+            } else {
+                homeAvailableIds.remove(active.id);
+                homeUnavailableIds.add(active.id);
+            }
         }
         if (available) markHomeFirstIdentified(device);
         boolean done = homeTvAvailable != null
@@ -3285,13 +3542,30 @@ public class MainActivity extends Activity {
 
     private void openRemote(String ip, String mac, String model, boolean identified) {
         setCastSelected(false);
+        // v3.8.0: trocar de TV não herda MAC/modelo da outra
+        // (token/pin são por aparelho).
+        if (ip != null && !ip.equals(tvIp)) {
+            tvMac = null;
+            tvModel = null;
+            wsPaired = false;
+        }
         tvIp = ip;
         tvIdentified = identified;
         if (mac != null) tvMac = mac;
         if (model != null) tvModel = model;
-        Diag.log("tv", "abrindo controle: " + ip + " modelo=" + model
+        Diag.log("tv", "abrindo controle: "
+                + Format.maskIp(ip) + " modelo=" + model
                 + " identificada=" + identified);
-        if (identified) persistTv();
+        if (identified) {
+            persistTv();
+            DeviceList.Upsert up = DeviceList.upsert(
+                    deviceRegistry, DeviceList.tvEntry(model,
+                            model, ip, mac));
+            if (up != null) {
+                persistDeviceRegistry();
+                selectDevice(up.entry.id, true);
+            }
+        }
         showRemoteScreen();
         connectWs(true);
         if (tvMac == null || tvModel == null) {
@@ -3304,7 +3578,25 @@ public class MainActivity extends Activity {
                         if (info.wifiMac != null && NetUtil.isValidMac(info.wifiMac))
                             tvMac = info.wifiMac.toUpperCase();
                         if (tvModel == null) tvModel = info.displayName();
-                        if (tvIdentified || wsPaired) persistTv();
+                        if (info.isSamsungTv) {
+                            // IP manual confirmado Samsung:
+                            // entra na lista e vira o selecionado.
+                            tvIdentified = true;
+                            persistTv();
+                            DeviceList.Upsert up =
+                                    DeviceList.upsert(
+                                            deviceRegistry,
+                                            DeviceList.tvEntry(
+                                                    info.displayName(),
+                                                    info.modelName,
+                                                    targetIp, tvMac));
+                            if (up != null) {
+                                persistDeviceRegistry();
+                                selectDevice(up.entry.id, true);
+                            }
+                        } else if (tvIdentified || wsPaired) {
+                            persistTv();
+                        }
                     });
                 }
             }, "tv-info").start();
@@ -3317,6 +3609,13 @@ public class MainActivity extends Activity {
             if (tvMac != null) e.putString("tv_mac", tvMac);
             if (tvModel != null) e.putString("tv_model", tvModel);
             e.apply();
+            // v3.8.0: espelho no registro de aparelhos.
+            if (tvIp != null) {
+                DeviceList.upsert(deviceRegistry,
+                        DeviceList.tvEntry(tvModel, tvModel,
+                                tvIp, tvMac));
+                persistDeviceRegistry();
+            }
         } catch (Throwable ex) {
             Diag.logError("tv", "salvar TV falhou", ex);
         }
@@ -5026,13 +5325,13 @@ public class MainActivity extends Activity {
                                     // do Início ao vivo (adota/
                                     // atualiza IP/lista).
                                     homeCastFound(searchGen, ip,
-                                            friendly);
+                                            friendly, model);
                                 } else {
                                     // v3.1.1: achou e não tinha
                                     // salvo -> adota e seleciona
                                     // (scanner das Configurações
                                     // inclusive), sem esperar toque.
-                                    adoptCastFound(ip, friendly);
+                                    adoptCastFound(ip, friendly, model);
                                     addCastCard(ip, friendly, model);
                                 }
                             });
@@ -5092,6 +5391,13 @@ public class MainActivity extends Activity {
                     .putString("cast_ip", castIp);
             if (castName != null) e.putString("cast_name", castName);
             e.apply();
+            // v3.8.0: espelho no registro de aparelhos.
+            if (castIp != null) {
+                DeviceList.upsert(deviceRegistry,
+                        DeviceList.castEntry(castName, null,
+                                castIp));
+                persistDeviceRegistry();
+            }
         } catch (Throwable ex) {
             Diag.logError("cast", "salvar Chromecast falhou", ex);
         }
@@ -5144,12 +5450,25 @@ public class MainActivity extends Activity {
 
     private void openCast(String ip, String name) {
         try {
+            if (ip != null && !ip.equals(castIp)
+                    && castClient != null) {
+                try { castClient.close(); }
+                catch (Throwable ignored) {}
+                castClient = null;
+            }
             castIp = ip;
             if (name != null) castName = name;
             persistCast();
             setCastSelected(true);
+            DeviceList.Upsert up = DeviceList.upsert(
+                    deviceRegistry,
+                    DeviceList.castEntry(castName, null, ip));
+            if (up != null) {
+                persistDeviceRegistry();
+                selectDevice(up.entry.id, true);
+            }
             Diag.log("cast", "abrindo Chromecast " + castName
-                    + " (" + ip + ")");
+                    + " (" + Format.maskIp(ip) + ")");
             ensureCastClient();
             showCastScreen();
         } catch (Throwable e) {
@@ -8099,7 +8418,10 @@ public class MainActivity extends Activity {
                 castClient != null && castClient.isConnected(),
                 Build.MANUFACTURER, Build.MODEL,
                 Build.VERSION.RELEASE,
-                String.valueOf(installedPhonePackages.keySet()));
+                String.valueOf(installedPhonePackages.keySet()))
+                + "\nAparelhos salvos: "
+                + DeviceList.summaryLine(deviceRegistry,
+                        selectedDeviceId) + ".";
     }
 
     /**
@@ -12485,8 +12807,12 @@ public class MainActivity extends Activity {
         s.tvMacSaved = tvMac != null;
         s.wsPaired = wsPaired;
         s.wsConnecting = wsConnecting;
-        s.tokenSaved = tvIp != null
-                && SecretStore.get(prefs, "token_" + tvIp) != null;
+        s.tokenSaved = (tvIp != null
+                && SecretStore.get(prefs, "token_" + tvIp) != null)
+                || (tvMac != null && SecretStore.get(prefs,
+                        "token_mac_" + tvMac) != null);
+        s.devicesSummary = DeviceList.summaryLine(
+                deviceRegistry, selectedDeviceId);
         s.castName = castName;
         s.castIp = castIp;
         s.castConnected = castClient != null
@@ -12643,8 +12969,20 @@ public class MainActivity extends Activity {
         // v3.3 (auditoria): token guardado NUNCA viaja em
         // texto puro — o caminho reserva ws/8001 só serve
         // para firmware antigo sem pareamento ainda.
-        String token = useTls
-                ? SecretStore.get(prefs, "token_" + ip) : null;
+        // v3.8.0: token por MAC manda (cada TV tem o seu,
+        // mesmo se os IPs trocarem no DHCP); token_<ip> é o
+        // legado/espelho.
+        final String macAtConnect = tvMac;
+        String token = null;
+        if (useTls) {
+            if (macAtConnect != null) {
+                token = SecretStore.get(prefs,
+                        "token_mac_" + macAtConnect);
+            }
+            if (token == null) {
+                token = SecretStore.get(prefs, "token_" + ip);
+            }
+        }
         String pinKey = "pin_tv_" + (tvMac != null ? tvMac : ip);
         String expectedPin = useTls
                 ? prefs.getString(pinKey, null) : null;
@@ -12697,6 +13035,12 @@ public class MainActivity extends Activity {
                             if (newToken != null && !newToken.isEmpty()) {
                                 SecretStore.put(prefs, "token_" + ip,
                                         newToken);
+                                if (macAtConnect != null) {
+                                    SecretStore.put(prefs,
+                                            "token_mac_"
+                                                    + macAtConnect,
+                                            newToken);
+                                }
                                 Diag.log("ws", "pareado; token guardado");
                             } else {
                                 Diag.log("ws", "pareado sem token novo");
@@ -12719,7 +13063,14 @@ public class MainActivity extends Activity {
                             cancelWatchdog();
                             wsPaired = false;
                             wsConnecting = false;
+                            // Só o token DESTA TV sai; o da
+                            // outra TV salva fica intacto.
                             SecretStore.remove(prefs, "token_" + ip);
+                            if (macAtConnect != null) {
+                                SecretStore.remove(prefs,
+                                        "token_mac_"
+                                                + macAtConnect);
+                            }
                             Diag.log("ws", "TV recusou o pareamento; token apagado");
                             updateReconnectBtn();
                             setStatus("A TV recusou o pareamento. Toque em Reconectar "
@@ -12859,17 +13210,31 @@ public class MainActivity extends Activity {
         wakeTv(this::setStatus);
     }
 
+    /** Wake-on-LAN de uma TV específica da lista (v3.8.0). */
+    private void wakeTv(String mac, String name) {
+        wakeTv(this::setHomeStatus, mac, name);
+    }
+
     private void wakeTv(StatusSink sink) {
+        wakeTv(sink, tvMac, tvModel);
+    }
+
+    private void wakeTv(StatusSink sink, String macWanted,
+                        String name) {
         try {
             vibrate();
-            if (tvMac == null || !NetUtil.isValidMac(tvMac)) {
+            if (macWanted == null
+                    || !NetUtil.isValidMac(macWanted)) {
                 sink.show("Ainda não sei o MAC da TV. Faça a procura de aparelhos com a TV "
                         + "ligada uma vez, que eu aprendo e guardo.", BAD);
                 return;
             }
-            final String mac = tvMac;
-            sink.show("Enviando sinal para ligar a TV…", MUT);
-            Diag.log("wol", "Bruno pediu Wake-on-LAN para " + mac);
+            final String mac = macWanted;
+            sink.show("Enviando sinal para ligar "
+                    + (name != null ? name : "a TV") + "…", MUT);
+            Diag.log("wol", "Bruno pediu Wake-on-LAN para "
+                    + (name != null ? name : "TV")
+                    + " (MAC mascarado)");
             new Thread(() -> {
                 Scanner.NetworkInfo net = Scanner.wifiInfo(this);
                 boolean sent = Scanner.wakeOnLan(mac,

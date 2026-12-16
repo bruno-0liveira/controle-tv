@@ -34,8 +34,8 @@ import java.util.regex.Pattern;
 public final class AppVersion {
     private AppVersion() {}
 
-    public static final String VERSION_NAME = "3.7.0";
-    public static final int VERSION_CODE = 28;
+    public static final String VERSION_NAME = "3.8.0";
+    public static final int VERSION_CODE = 29;
     /** Data da entrega desta versão (AAAA-MM-DD). */
     public static final String BUILD_DATE = "2026-12-16";
 
@@ -62,6 +62,23 @@ public final class AppVersion {
     private static final List<Entry> CHANGELOG = new ArrayList<>();
     static {
         // Mais nova primeiro. Datas = dia da entrega ao Bruno.
+        CHANGELOG.add(new Entry("3.8.0", 29, "2026-12-16",
+                "Lista de aparelhos no Início: a busca "
+                + "automática (e o botão \"Buscar "
+                + "aparelhos\") agora exibe a lista de "
+                + "aparelhos encontrados na rede — todas as "
+                + "TVs Samsung e Chromecasts — e você toca "
+                + "num item para selecionar onde assistir. "
+                + "A seleção fica guardada e vale para o "
+                + "aplicativo todo; um só aparelho "
+                + "disponível continua selecionando sozinho. "
+                + "Aparelho salvo que não respondeu continua "
+                + "na lista como indisponível (sem selecionar "
+                + "por engano; TV com Wake-on-LAN pode ser "
+                + "ligada dali). Segunda TV/Chromecast entra "
+                + "na lista sem apagar pareamento nem "
+                + "cadastro do primeiro: cada TV guarda o "
+                + "seu pareamento."));
         CHANGELOG.add(new Entry("3.7.0", 28, "2026-12-16",
                 "Busca automática de aparelhos na tela "
                 + "inicial: ao abrir o Início (e de tempos "

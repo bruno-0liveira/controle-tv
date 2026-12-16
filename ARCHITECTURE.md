@@ -1,9 +1,52 @@
-# Arquitetura — CastControl (v3.7.0)
+# Arquitetura — CastControl (v3.8.0)
 
 App Android nativo em **Java puro, sem dependências e sem Gradle**
 (`android/build.sh`: aapt2 + javac + d8 + zipalign + apksigner).
 UI em Views programáticas (sem XML de layout), textos em pt-BR,
 código e nomes em inglês. Pacote base: `com.bruno.controletv`.
+
+## Novidades v3.8.0 — lista de aparelhos no Início
+
+- Pedido do Bruno: "exibir no início a lista de aparelhos
+  encontrados, o usuário seleciona". A busca automática da
+  v3.7.0 continua igual (ao abrir/voltar/periódico + botão
+  único **🔍 Buscar aparelhos**), mas o resultado é uma
+  **lista tocável** no Início com todas as TVs Samsung e
+  Chromecasts encontrados/salvos; tocar seleciona, a seleção
+  persiste (`selected_device_id`) e vale para todo o app
+  (contexto de apps/voz/controle). Um só disponível continua
+  selecionando sozinho; selecionado que some só cede para um
+  disponível depois que a busca termina (anti-flap).
+- Registro de vários aparelhos (`domain/DeviceList`, lógica
+  pura testada; `devices_registry_v380` nas preferências
+  `controle_tv`): semeado na primeira abertura a partir do
+  cadastro antigo (uma TV + um Chromecast) sem perda — as
+  chaves antigas seguem como espelho do aparelho ativo de
+  cada tipo. Casamento achado×salvo: MAC manda, depois IP
+  sem conflito de MAC, depois nome/modelo sem ambiguidade
+  (Chromecast só por nome; modelo genérico não casa).
+  IP novo do conhecido atualiza mantendo o id e migrando
+  token/pin; outra TV/Chromecast entra como registro novo,
+  selecionável, sem roubar cadastro nem pareamento.
+- Pareamento por TV: token em `token_mac_<mac>` (manda) +
+  espelho legado `token_<ip>`, pin `pin_tv_<mac|ip>`; recusar/
+  esquecer uma TV apaga só os segredos dela. Trocar de TV
+  desconecta o WebSocket anterior (comando nunca vai para a
+  TV errada) e o pareamento da nova é pedido ao abrir o
+  controle, se preciso.
+- Indisponível: salvo que não respondeu na última busca
+  completa continua visível no fim da lista, esmaecido e
+  **não selecionável** por toque — tocar explica e, numa TV
+  com MAC, oferece Ligar TV (Wake-on-LAN). Durante a busca,
+  salvo ainda não achado mostra "procurando…" e não troca a
+  seleção até responder. Ordem estável: disponíveis (TVs
+  antes de Chromecasts, nome/IP), procurando/desconhecidos,
+  indisponíveis; selecionar não move o item (rolagem/foco
+  preservados; redesenha só quando a chave da lista muda).
+  Linhas com alvo ≥64dp, `contentDescription` com estado/
+  seleção, textos pt-BR, tema claro/escuro/automático.
+- Diagnóstico ganha o resumo da lista (contagens +
+  selecionado por tipo/nome), sem IP/MAC/token.
 
 ## Novidades v3.7.0 — busca automática no Início
 
@@ -165,7 +208,10 @@ android/src/com/bruno/controletv/
 │                  largura/fonte, tiles 2:3 e 16:9)
 ├── domain/        AppInfo (nome/arquivo), Format, DeviceSummary,
 │                  Settings, DeviceContext, DeviceHome
-│                  (identificação/hub), UserName (onboarding),
+│                  (identificação/hub), DeviceList (registro/
+│                  lista/seleção de aparelhos v3.8.0),
+│                  AutoDiscovery (busca automática v3.7.0),
+│                  UserName (onboarding),
 │                  PhoneApps, AppVersion, RetryPolicy
 ├── update/        UpdateManifest, UpdatePolicy (throttle/
 │                  snooze/GitHub/SHA-256), UpdateClient
