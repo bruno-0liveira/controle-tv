@@ -1,0 +1,9 @@
+{
+  "apkUrl": "https://github.com/bruno-0liveira/controle-tv/releases/download/v3.5.1/controle-tv-bruno.apk",
+  "minVersionCode": 0,
+  "notes": "Propaganda detectada pela duração curta: comando oficial de pular enviado de verdade, mudo imediato e tentativa de acelerar a 10x.",
+  "sha256": "40ff5b23adcfac40361918d71d19b1199c7e7c9b08d38c164136ad316f0d4dd9",
+  "sizeBytes": 307782,
+  "versionCode": 26,
+  "versionName": "3.5.1"
+}
