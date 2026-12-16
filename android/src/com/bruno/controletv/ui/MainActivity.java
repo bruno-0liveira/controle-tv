@@ -37,6 +37,8 @@ import com.bruno.controletv.domain.Cinema;
 import com.bruno.controletv.domain.DeviceContext;
 import com.bruno.controletv.domain.DeviceHome;
 import com.bruno.controletv.domain.DeviceList;
+import com.bruno.controletv.domain.LaunchQueue;
+import com.bruno.controletv.domain.ReconnectPolicy;
 import com.bruno.controletv.domain.PhoneApps;
 import com.bruno.controletv.domain.RetryPolicy;
 import com.bruno.controletv.domain.Settings;
@@ -273,9 +275,18 @@ public class MainActivity extends Activity {
     private String lastAppsStatus = "";
     private int lastAppsStatusColor = MUT;
     private long lastVolumeKeyAt;
-    // v1.4: um abrir/instalar por vez; toque repetido não empilha pedido
-    // numa TV que já está ocupada (foi o que aconteceu no teste da v1.3).
-    private final TvApps.BusyGate launchGate = new TvApps.BusyGate();
+    // v3.10.1: abrir/buscar serializados em fila (antes o 2º
+    // pedido era ignorado — diagnóstico real: HBO ignorado
+    // porque um abrir estava em andamento). Agora entra na
+    // fila, executa em ordem e a tela avisa a posição.
+    private final LaunchQueue<Runnable> launchQueue =
+            new LaunchQueue<>();
+    // v3.10.1: reconexão do Chromecast com backoff e sem loop
+    // p/ aparelho não selecionado (spam EHOSTUNREACH no
+    // diagnóstico real, mesmo com a TV selecionada).
+    private final ReconnectPolicy.Gate castReconnect =
+            new ReconnectPolicy.Gate();
+    private String castReconnectIp;
     // v1.5: fila de instalação (vários toques enfileiram) + pendentes
     private final TvApps.InstallQueue installQueue = new TvApps.InstallQueue();
     private boolean installWorkerRunning;
@@ -2875,7 +2886,7 @@ public class MainActivity extends Activity {
             setCastSelected(useCast);
             if (useCast) {
                 cancelPendingSamsung();
-                ensureCastClient();
+                ensureCastClient(ReconnectPolicy.Trigger.SELECTION);
             } else {
                 persistTv();
             }
@@ -2998,7 +3009,8 @@ public class MainActivity extends Activity {
             final String savedCastIp = castIp;
             final String savedCastName = castName;
             new Thread(() -> {
-                ChromecastClient client = ensureCastClient();
+                ChromecastClient client = ensureCastClient(
+                        ReconnectPolicy.Trigger.SEARCH);
                 long deadline = System.currentTimeMillis() + 2500;
                 while (System.currentTimeMillis() < deadline
                         && (client == null
@@ -3183,7 +3195,9 @@ public class MainActivity extends Activity {
         syncActiveDevicesFromRegistry();
         if (ip.equals(castIp)) {
             persistCast();
-            ensureCastClient();
+            // Achado no mDNS = busca: pode tentar (uma vez,
+            // com backoff zerado), mesmo não selecionado.
+            ensureCastClient(ReconnectPolicy.Trigger.SEARCH);
         }
         if (currentSearch) {
             homeFoundCastThisRound = true;
@@ -3408,9 +3422,16 @@ public class MainActivity extends Activity {
                         System.currentTimeMillis() - start));
             }, "home-probe-tv").start();
         }
-        if (castIp != null) {
+        if (castIp != null && (castSelected
+                || (castClient != null
+                        && castClient.isConnected()))) {
+            // v3.10.1: sonda leve só conecta no selecionado
+            // (com backoff). Não selecionado é procurado por
+            // mDNS abaixo — nada de reconectar em loop num
+            // aparelho que o Bruno nem está usando.
             new Thread(() -> {
-                ChromecastClient client = ensureCastClient();
+                ChromecastClient client = ensureCastClient(
+                        ReconnectPolicy.Trigger.AUTOMATIC);
                 long deadline = System.currentTimeMillis() + 2500;
                 while (System.currentTimeMillis() < deadline
                         && (client == null
@@ -4471,70 +4492,132 @@ public class MainActivity extends Activity {
 
 
     /**
-     * Abre um app na TV pelo REST (POST /api/v2/applications/<id>), em
-     * thread própria. Um por vez (v1.4): toque repetido enquanto um
-     * pedido está em andamento é ignorado com aviso, porque empilhar
-     * pedidos numa TV ocupada só piora. Se a TV não responder, repete
-     * uma vez depois de uma pausa curta. Falha vira status, nunca crash.
+     * Fila serial de abrir/buscar (v3.10.1): um pedido por vez,
+     * os seguintes EXECUTAM EM ORDEM (antes o 2º era ignorado —
+     * "pedido HBO ignorado porque abrir em andamento" no
+     * diagnóstico real). Repetido/fila cheia avisam na tela e
+     * no diagnóstico; nada some em silêncio. O trabalho deve
+     * chamar finishLaunchJob() exatamente uma vez ao terminar.
      */
-    private void launchTvApp(String label, String appId, StatusSink sink) {
-        try {
-            vibrate();
-            if (!launchGate.tryAcquire()) {
-                Diag.log("app", "abrir " + label + " ignorado: já há um "
-                        + "pedido de abrir em andamento");
-                sink.show("Já estou abrindo um app na TV — aguarde ele "
-                        + "aparecer e tente de novo.", MUT);
-                return;
-            }
-            final String ip = tvIp;
-            Diag.log("app", "Bruno pediu abrir " + label + " (" + appId + ") em " + ip);
-            sink.show("Abrindo " + label + " na TV…", MUT);
-            new Thread(() -> {
-                int code = -1;
-                try {
-                    for (int attempt = 0; attempt < 2; attempt++) {
-                        code = Scanner.launchApp(ip, appId);
-                        if (!TvApps.shouldRetryLaunch(code, attempt)) break;
-                        Diag.log("app", "abrir " + label + " sem resposta; "
-                                + "TV pode estar ocupada, repetindo em 2,5s");
-                        postUi(() -> sink.show("A TV está ocupada agora "
-                                + "(acabou de fechar/abrir apps?). Tentando "
-                                + "abrir o " + label + " de novo…", MUT));
-                        try { Thread.sleep(2500); }
-                        catch (InterruptedException ignored) {}
-                    }
-                } catch (Throwable e) {
-                    Diag.logError("app", "abrir " + label + " falhou", e);
-                } finally {
-                    launchGate.release();
-                }
-                final int result = code;
-                postUi(() -> {
-                    if (result >= 200 && result < 300) {
-                        sink.show(label + " aberto na TV ✓", OK);
-                    } else if (result == 404) {
-                        sink.show("A TV não achou o " + label + " instalado "
-                                + "com esse código. Ele pode não estar "
-                                + "instalado — veja em 🧩 Gerenciar apps.", BAD);
-                    } else if (result == -1) {
-                        sink.show("A TV não respondeu para abrir o " + label
-                                + ", mesmo tentando duas vezes. Espere alguns "
-                                + "segundos (ela pode estar ocupada) e toque "
-                                + "de novo.", BAD);
-                    } else {
-                        sink.show("Não consegui abrir o " + label
-                                + " (HTTP " + result + "). A TV está ligada "
-                                + "e no mesmo Wi-Fi?", BAD);
-                    }
-                });
-            }, "launch-app").start();
-        } catch (Throwable e) {
-            launchGate.release();
-            Diag.logError("app", "abrir " + label + " falhou", e);
-            sink.show("Não consegui abrir o " + label + " (" + WsClient.describe(e)
-                    + ").", BAD);
+    private void enqueueLaunch(String key, String label,
+                               StatusSink sink, Runnable job) {
+        LaunchQueue.Result result = launchQueue.offer(key, label,
+                job);
+        switch (result.offer) {
+            case START_NOW:
+                job.run();
+                break;
+            case QUEUED:
+                Diag.log("app", label + " entrou na fila (posição "
+                        + result.position + ", depois de "
+                        + launchQueue.runningLabel() + ")");
+                sink.show(label + " entrou na fila (posição "
+                        + result.position + ") — executa assim que "
+                        + "o pedido atual terminar ✓", MUT);
+                break;
+            case DUPLICATE:
+                Diag.log("app", label + " já está "
+                        + (result.position == 0
+                                ? "em andamento"
+                                : "na fila (posição "
+                                        + result.position + ")")
+                        + "; não dupliquei");
+                sink.show(label + " já está "
+                        + (result.position == 0
+                                ? "em andamento"
+                                : "na fila (posição "
+                                        + result.position + ")")
+                        + " — não precisa pedir de novo.", MUT);
+                break;
+            default: // FULL
+                Diag.log("app", label + " NÃO entrou: fila de "
+                        + "abrir/buscar cheia ("
+                        + launchQueue.pendingLabels() + ")");
+                sink.show("Fila de pedidos cheia agora — espere "
+                        + "os atuais terminarem e peça " + label
+                        + " de novo.", BAD);
+                break;
         }
+    }
+
+    /** Trabalho atual terminou: roda o próximo da fila, se houver. */
+    private void finishLaunchJob() {
+        LaunchQueue.Entry<Runnable> next = launchQueue.finish();
+        if (next != null) {
+            Diag.log("app", "fila: executando agora " + next.label);
+            postUi(next.item);
+        }
+    }
+
+    /**
+     * Abre um app na TV pelo REST (POST /api/v2/applications/<id>),
+     * serializado na fila de abrir/buscar (v3.10.1). Se a TV não
+     * responder, repete uma vez depois de uma pausa curta.
+     * Falha vira status, nunca crash.
+     */
+    private void launchTvApp(String label, String appId,
+                             StatusSink sink) {
+        vibrate();
+        enqueueLaunch("tv:" + appId, "Abrir " + label, sink,
+                () -> new Thread(() -> {
+                    try {
+                        int code = launchTvAppBlocking(label, appId,
+                                sink);
+                        showLaunchResult(label, code, sink);
+                    } finally {
+                        finishLaunchJob();
+                    }
+                }, "launch-app").start());
+    }
+
+    /** POST de abrir com 1 repetição; roda fora da UI. */
+    private int launchTvAppBlocking(String label, String appId,
+                                    StatusSink sink) {
+        final String ip = tvIp;
+        Diag.log("app", "Bruno pediu abrir " + label + " (" + appId
+                + ") em " + Format.maskIp(ip));
+        postUi(() -> sink.show("Abrindo " + label + " na TV…",
+                MUT));
+        int code = -1;
+        try {
+            for (int attempt = 0; attempt < 2; attempt++) {
+                code = Scanner.launchApp(ip, appId);
+                if (!TvApps.shouldRetryLaunch(code, attempt)) break;
+                Diag.log("app", "abrir " + label + " sem resposta; "
+                        + "TV pode estar ocupada, repetindo em 2,5s");
+                postUi(() -> sink.show("A TV está ocupada agora "
+                        + "(acabou de fechar/abrir apps?). Tentando "
+                        + "abrir o " + label + " de novo…", MUT));
+                try { Thread.sleep(2500); }
+                catch (InterruptedException ignored) {}
+            }
+        } catch (Throwable e) {
+            Diag.logError("app", "abrir " + label + " falhou", e);
+        }
+        return code;
+    }
+
+    private void showLaunchResult(String label, int result,
+                                  StatusSink sink) {
+        postUi(() -> {
+            if (result >= 200 && result < 300) {
+                sink.show(label + " aberto na TV ✓", OK);
+            } else if (result == 404) {
+                sink.show("A TV não achou o " + label + " instalado "
+                        + "com esse código. Ele pode não estar "
+                        + "instalado — veja em 🧩 Gerenciar apps.",
+                        BAD);
+            } else if (result == -1) {
+                sink.show("A TV não respondeu para abrir o " + label
+                        + ", mesmo tentando duas vezes. Espere alguns "
+                        + "segundos (ela pode estar ocupada) e toque "
+                        + "de novo.", BAD);
+            } else {
+                sink.show("Não consegui abrir o " + label
+                        + " (HTTP " + result + "). A TV está ligada "
+                        + "e no mesmo Wi-Fi?", BAD);
+            }
+        });
     }
 
     private void setStatus(String msg, int color) {
@@ -6022,9 +6105,13 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Fecha apps um a um (DELETE REST, thread própria), confere o estado
-     * (GET) e relata por app. Se a conexão cair no meio, para e pede pra
-     * tentar de novo — sem loop de repetição.
+     * Fecha apps um a um (DELETE REST, thread própria), confere o
+     * estado (GET) e relata por app. v3.10.1: a conferência
+     * repete também quando a TV não responde (HTTP -1/null —
+     * caso real da Netflix), poucas vezes com espera, sem travar
+     * a UI; o relatório é honesto (fechado confirmado / ainda
+     * aberto / não foi possível confirmar) e só o confirmado
+     * conta como fechado.
      */
     private void closeApps(List<TvApps.TvApp> toClose, TvApps.TvApp keep) {
         try {
@@ -6038,57 +6125,69 @@ public class MainActivity extends Activity {
             new Thread(() -> {
                 StringBuilder report = new StringBuilder();
                 int closed = 0;
+                int unconfirmed = 0;
                 for (TvApps.TvApp app : list) {
                     postUi(() -> setAppsStatus(
                             "Fechando " + app.displayName() + "…", MUT));
                     int code = Scanner.closeApp(ip, app.appId);
                     Boolean verified = null;
-                    if (code >= 200 && code < 300) {
-                        // v1.4: o app pode demorar a "desligar" (na v1.3 a
-                        // Netflix ainda constava rodando na 1ª checagem e
-                        // fechou logo depois). Checa até 3× em ~3s.
-                        for (int attempt = 0; attempt < 3; attempt++) {
-                            try { Thread.sleep(attempt == 0 ? 800 : 1000); }
-                            catch (InterruptedException ignored) {}
-                            verified = TvApps.isClosed(
-                                    Scanner.appStatus(ip, app.appId));
-                            Diag.log("app", "conferir fechamento de "
-                                    + app.displayName() + " tentativa "
-                                    + (attempt + 1) + ": fechado=" + verified);
-                            if (!TvApps.shouldRecheckClose(verified, attempt))
-                                break;
+                    // Confere mesmo se o DELETE não respondeu
+                    // (-1): o pedido pode ter chegado e o GET
+                    // confirma; se nem o GET responde, repete
+                    // poucas vezes antes de declarar não
+                    // confirmado.
+                    for (int attempt = 0;
+                            attempt < TvApps.MAX_CLOSE_CHECKS;
+                            attempt++) {
+                        try {
+                            Thread.sleep(TvApps.closeCheckDelayMs(
+                                    attempt));
+                        } catch (InterruptedException ignored) {}
+                        verified = TvApps.isClosed(
+                                Scanner.appStatus(ip, app.appId));
+                        Diag.log("app", "conferir fechamento de "
+                                + app.displayName() + " tentativa "
+                                + (attempt + 1) + "/"
+                                + TvApps.MAX_CLOSE_CHECKS
+                                + ": estado="
+                                + TvApps.closeCheckState(verified));
+                        if (!TvApps.shouldRecheckClose(verified,
+                                attempt)) {
+                            break;
                         }
+                        final int next = attempt + 2;
+                        postUi(() -> setAppsStatus("Fechando "
+                                + app.displayName()
+                                + "… conferindo de novo ("
+                                + next + "/"
+                                + TvApps.MAX_CLOSE_CHECKS + ")",
+                                MUT));
                     }
-                    String line;
-                    if (Boolean.TRUE.equals(verified)) {
-                        line = app.displayName() + ": fechado ✓";
-                        closed++;
-                    } else if (code >= 200 && code < 300
-                            && verified == null) {
-                        line = app.displayName()
-                                + ": pedido aceito (não deu pra confirmar)";
-                        closed++;
-                    } else if (code >= 200 && code < 300) {
-                        line = app.displayName()
-                                + ": a TV não fechou (continua aberto)";
-                    } else if (code == -1) {
-                        line = app.displayName()
-                                + ": não respondeu (conexão caiu? tente de novo)";
-                    } else {
-                        line = app.displayName() + ": a TV não permitiu (HTTP "
-                                + code + ")";
+                    TvApps.CloseCheck state =
+                            TvApps.closeCheckState(verified);
+                    if (TvApps.countsAsClosed(state)) closed++;
+                    if (state == TvApps.CloseCheck.UNCONFIRMED) {
+                        unconfirmed++;
                     }
-                    Diag.log("app", "fechar " + app.displayName() + " ("
-                            + app.appId + "): HTTP " + code
-                            + ", conferido=" + verified);
+                    String line = TvApps.closeReportLine(
+                            app.displayName(), code, state);
+                    Diag.log("app", "fechar " + app.displayName()
+                            + " (" + app.appId + "): HTTP " + code
+                            + ", estado=" + state);
                     if (report.length() > 0) report.append("\n");
                     report.append("• ").append(line);
                 }
                 final int closedCount = closed;
+                final int unconfirmedCount = unconfirmed;
                 final String text = report.toString();
                 postUi(() -> {
-                    setAppsStatus("Fechei " + closedCount + " de " + list.size()
+                    setAppsStatus("Fechei (confirmado) "
+                            + closedCount + " de " + list.size()
                             + " app(s)"
+                            + (unconfirmedCount > 0
+                                    ? "; " + unconfirmedCount
+                                            + " sem confirmação da TV"
+                                    : "")
                             + (keep != null ? "; " + keep.displayName()
                                     + " continua aberto" : "")
                             + ".\n" + text
@@ -6764,11 +6863,44 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Garante um cliente conectado (ou conectando) para o Chromecast salvo. */
-    private synchronized ChromecastClient ensureCastClient() {
+    /** Toque/comando do usuário: sempre pode tentar conectar. */
+    private ChromecastClient ensureCastClient() {
+        return ensureCastClient(ReconnectPolicy.Trigger.MANUAL);
+    }
+
+    /**
+     * Garante um cliente conectado (ou conectando) para o
+     * Chromecast salvo, respeitando o gate de reconexão
+     * (v3.10.1): automático só no selecionado, com backoff
+     * 2/5/10/20/40/60s e parada após falhas seguidas até
+     * busca/seleção/toque. Bloqueado devolve o cliente atual
+     * (desconectado) ou null — quem chama já trata.
+     */
+    private synchronized ChromecastClient ensureCastClient(
+            ReconnectPolicy.Trigger trigger) {
         if (destroyed || castIp == null) return null;
+        if (!castIp.equals(castReconnectIp)) {
+            castReconnectIp = castIp;
+            castReconnect.reset();
+        }
+        if (castClient != null && castIp.equals(castClient.host())
+                && castClient.isConnected()) {
+            return castClient;
+        }
+        int suppressed = castReconnect.tryAcquire(
+                System.currentTimeMillis(), castSelected, trigger);
+        if (suppressed < 0) {
+            return castClient != null
+                    && castIp.equals(castClient.host())
+                    ? castClient : null;
+        }
+        if (suppressed > 0) {
+            Diag.log("cast", "reconexão liberada por "
+                    + trigger + " após " + suppressed
+                    + " falha(s) suprimida(s) no diagnóstico");
+        }
         if (castClient != null && castIp.equals(castClient.host())) {
-            if (!castClient.isConnected()) castClient.connectAsync();
+            castClient.connectAsync();
             return castClient;
         }
         if (castClient != null) {
@@ -6777,6 +6909,12 @@ public class MainActivity extends Activity {
         castClient = new ChromecastClient(castIp, castName,
                 new ChromecastClient.Listener() {
             @Override public void onConnected() {
+                int suppressed = castReconnect.recordSuccess();
+                if (suppressed > 0) {
+                    Diag.log("cast", "Chromecast reconectou ✓ ("
+                            + suppressed + " falha(s) anterior(es)"
+                            + " suprimida(s) no diagnóstico)");
+                }
                 if (castClient != null
                         && castClient.seenPin() != null
                         && castIp != null) {
@@ -6798,9 +6936,36 @@ public class MainActivity extends Activity {
                 });
             }
             @Override public void onDisconnected(String reason) {
-                postUi(() -> setCastStatus("Chromecast desconectou ("
-                        + reason + "). Confira se ele está ligado e no "
-                        + "mesmo Wi-Fi, e toque em Reconectar.", BAD));
+                // v3.10.1: 1 linha por mudança de estado; as
+                // falhas seguintes contam suprimidas (resumo
+                // ao reconectar ou ao liberar por busca/toque).
+                boolean logWorthy = castReconnect.recordFailure(
+                        System.currentTimeMillis());
+                if (!logWorthy) return;
+                boolean stopped = castReconnect.stopped();
+                int suppressed = castReconnect.suppressedDiag();
+                Diag.log("cast", "Chromecast desconectou (" + reason
+                        + "); falhas seguidas="
+                        + castReconnect.failures()
+                        + (suppressed > 0
+                                ? " (" + suppressed
+                                        + " suprimida(s))"
+                                : "")
+                        + (stopped
+                                ? "; parei de tentar sozinho até "
+                                        + "nova busca/seleção/toque"
+                                : "; próxima tentativa automática "
+                                        + "só depois do backoff"));
+                postUi(() -> setCastStatus(stopped
+                        ? "Chromecast não respondeu várias vezes ("
+                                + reason + "). Parei de tentar "
+                                + "sozinho — confira se ele está "
+                                + "ligado e no mesmo Wi-Fi e toque "
+                                + "em Reconectar ou busque aparelhos."
+                        : "Chromecast desconectou (" + reason
+                                + "). Confira se ele está ligado e "
+                                + "no mesmo Wi-Fi, e toque em "
+                                + "Reconectar.", BAD));
             }
         });
         castClient.setExpectedPin(
@@ -6830,7 +6995,7 @@ public class MainActivity extends Activity {
             }
             Diag.log("cast", "abrindo Chromecast " + castName
                     + " (" + Format.maskIp(ip) + ")");
-            ensureCastClient();
+            ensureCastClient(ReconnectPolicy.Trigger.SELECTION);
             showCastScreen();
         } catch (Throwable e) {
             Diag.logError("cast", "abrir Chromecast falhou", e);
@@ -7285,10 +7450,18 @@ public class MainActivity extends Activity {
                                     || adAutoSpeed || adHeuristic
                                     || adRate.active())
                             && castIp != null && appForeground;
+                    // v3.10.1: relógio/vigia nunca reconecta
+                    // aparelho não selecionado (spam real com a
+                    // TV selecionada). Já conectado, continua
+                    // vigiando; selecionado, reconecta c/ backoff.
+                    boolean castUsable = castSelected
+                            || (castClient != null
+                                    && castClient.isConnected());
                     if (appForeground
                             && (barVisible || adWatch)
-                            && castIp != null) {
-                        ChromecastClient client = ensureCastClient();
+                            && castIp != null && castUsable) {
+                        ChromecastClient client = ensureCastClient(
+                                ReconnectPolicy.Trigger.AUTOMATIC);
                         long now = System.currentTimeMillis();
                         // Vigia: ~1x/s com YouTube/propaganda no
                         // Chromecast, p/ pular no instante que
@@ -7676,7 +7849,8 @@ public class MainActivity extends Activity {
                 + adRate.attempts() + ")");
         new Thread(() -> {
             try {
-                ChromecastClient client = ensureCastClient();
+                ChromecastClient client = ensureCastClient(
+                        ReconnectPolicy.Trigger.AUTOMATIC);
                 boolean sent = client != null
                         && client.setPlaybackRate(rate);
                 if (!sent) {
@@ -7719,7 +7893,8 @@ public class MainActivity extends Activity {
         // mas sem toast a cada propaganda: status discreto).
         new Thread(() -> {
             try {
-                ChromecastClient client = ensureCastClient();
+                ChromecastClient client = ensureCastClient(
+                        ReconnectPolicy.Trigger.AUTOMATIC);
                 if (client == null) return;
                 if (action == AdGuard.Action.MUTE
                         || action == AdGuard.Action.MUTE_AND_SKIP) {
@@ -10488,38 +10663,94 @@ public class MainActivity extends Activity {
      * para escolher e tocar direto no Chromecast (DRM + conta).
      * Samsung: abre o serviço na TV. Chromecast: abre a busca do
      * serviço no celular (deep link) e orienta o Cast.
+     *
+     * v3.10.1 (diagnóstico real): o pedido é classificado antes
+     * (ContentSearch.classify) — nome do serviço nunca vira
+     * título ("buscar Prime Video no Prime Video"), ID/link do
+     * YouTube vai p/ o YouTube (nunca busca na Netflix) e tudo
+     * passa pela fila serial de abrir/buscar (2º pedido executa
+     * em ordem, nunca é ignorado em silêncio).
      */
     private void executeContentSearch(String title, String serviceName,
             DeviceContext.Context context, StatusSink sink) {
         try {
-            ContentSearch.Service service =
-                    ContentSearch.byName(serviceName);
-            if (service == null) {
+            ContentSearch.Request request =
+                    ContentSearch.classify(title, serviceName);
+            if (request == null) {
                 sink.show("Não conheço esse serviço para buscar \""
                         + title + "\".", BAD);
                 return;
             }
-            if (!ContentSearch.isUsableTitle(title)) {
-                sink.show("Me diga o nome do filme ou da série.",
-                        BAD);
+            vibrate();
+            if (request.route == ContentSearch.Route.YOUTUBE) {
+                Diag.log("conteudo", "pedido era ID/link do "
+                        + "YouTube; roteando p/ o YouTube (não "
+                        + "buscar em streaming)");
+                sink.show("Isso é um vídeo do YouTube — tocando "
+                        + "no YouTube, não buscando em streaming…",
+                        MUT);
+                boolean targetCast = context
+                        == DeviceContext.Context.CHROMECAST;
+                playVideo(new YouTubePlay.VideoResult(
+                        request.videoId, "Vídeo do YouTube"),
+                        targetCast, sink);
                 return;
             }
-            contentTitleDraft = title;
+            ContentSearch.Service service = request.service;
             contentService = service.name;
+            prefs.edit().putString("content_service", service.name)
+                    .apply();
+            if (request.route == ContentSearch.Route.OPEN_ONLY) {
+                Diag.log("conteudo", "só abrir " + service.name
+                        + " (" + request.reason + ")");
+                sink.show("Abrindo o " + service.name
+                        + " (sem buscar nada dentro dele)…", MUT);
+                if (context == DeviceContext.Context.SAMSUNG) {
+                    if (tvIp == null) {
+                        sink.show("Nenhuma TV Samsung salva. "
+                                + "Procure os aparelhos em Início "
+                                + "primeiro.", BAD);
+                        showHomeScreen();
+                        return;
+                    }
+                    launchTvApp(service.name, service.tvAppId,
+                            sink);
+                } else {
+                    enqueueLaunch("phone:" + service.name,
+                            "Abrir " + service.name, sink, () -> {
+                                try {
+                                    PhoneApps.PhoneApp app =
+                                            service.phoneApp();
+                                    if (app != null) {
+                                        openPhoneApp(app, sink);
+                                    } else {
+                                        sink.show("Não tenho o app do "
+                                                + service.name
+                                                + " no celular.",
+                                                BAD);
+                                    }
+                                } finally {
+                                    finishLaunchJob();
+                                }
+                            });
+                }
+                return;
+            }
+            String searchTitle = request.title;
+            contentTitleDraft = searchTitle;
             contentRecents = ContentSearch.addRecent(contentRecents,
-                    title, service.name);
+                    searchTitle, service.name);
             prefs.edit()
                     .putString("content_recents",
                             ContentSearch.encodeRecent(contentRecents))
-                    .putString("content_service", service.name)
                     .apply();
-            Diag.log("conteudo", "buscar \"" + title + "\" no "
-                    + service.name + " contexto="
+            Diag.log("conteudo", "buscar \"" + searchTitle
+                    + "\" no " + service.name + " contexto="
                     + DeviceContext.label(context));
-            recordProfile("busca", service.name, title, "",
+            recordProfile("busca", service.name, searchTitle, "",
                     context == DeviceContext.Context.CHROMECAST
                             ? "chromecast" : "tv", "digitado");
-            vibrate();
+            copyTitleToClipboard(searchTitle);
             if (context == DeviceContext.Context.SAMSUNG) {
                 if (tvIp == null) {
                     sink.show("Nenhuma TV Samsung salva. Procure os "
@@ -10527,16 +10758,48 @@ public class MainActivity extends Activity {
                     showHomeScreen();
                     return;
                 }
-                // v2.2: abre direto na TV (sem diálogo) e tenta
-                // buscar dentro do serviço (KEY_SEARCH + texto),
-                // em vez de só abrir e orientar.
-                sink.show("Abrindo o " + service.name + " na TV "
-                        + "Samsung e buscando \"" + title
-                        + "\" nele…", MUT);
-                launchTvApp(service.name, service.tvAppId, sink);
-                tvContentSearchAutomation(service, title, sink);
+                // Abrir + buscar = UM trabalho na fila: o 2º
+                // pedido espera este terminar (antes a automação
+                // rodava solta e o abrir seguinte era ignorado).
+                enqueueLaunch("tv-search:" + service.name + ":"
+                                + TvApps.normalize(searchTitle),
+                        "Buscar \"" + searchTitle + "\" no "
+                                + service.name,
+                        sink, () -> new Thread(() -> {
+                            try {
+                                postUi(() -> sink.show("Abrindo o "
+                                        + service.name
+                                        + " na TV Samsung e buscando "
+                                        + "\"" + searchTitle
+                                        + "\" nele…", MUT));
+                                int code = launchTvAppBlocking(
+                                        service.name,
+                                        service.tvAppId, sink);
+                                if (code >= 200 && code < 300) {
+                                    tvContentSearchAutomation(
+                                            service, searchTitle,
+                                            sink);
+                                } else {
+                                    showLaunchResult(service.name,
+                                            code, sink);
+                                }
+                            } finally {
+                                finishLaunchJob();
+                            }
+                        }, "tv-content-search").start());
             } else {
-                openContentOnPhone(service, title, sink);
+                enqueueLaunch("phone-search:" + service.name + ":"
+                                + TvApps.normalize(searchTitle),
+                        "Buscar \"" + searchTitle + "\" no "
+                                + service.name,
+                        sink, () -> {
+                            try {
+                                openContentOnPhone(service,
+                                        searchTitle, sink);
+                            } finally {
+                                finishLaunchJob();
+                            }
+                        });
             }
         } catch (Throwable e) {
             Diag.logError("conteudo", "buscar falhou", e);
@@ -10549,54 +10812,53 @@ public class MainActivity extends Activity {
      * Busca dentro do serviço na Samsung (v2.2, experimental):
      * espera o app abrir, manda KEY_SEARCH, aguarda o teclado da
      * TV (imeStart) e digita o título (SendInputString + End).
-     * Cada etapa vai para o diagnóstico; se o teclado não abrir,
-     * avisa sem travar — o serviço já está aberto na TV.
+     * Roda na thread do trabalho da fila (v3.10.1), depois do
+     * abrir confirmar. Se o teclado não abrir, avisa sem travar
+     * — o serviço já está aberto na TV.
      */
     private void tvContentSearchAutomation(ContentSearch.Service service,
                                            String title,
                                            StatusSink sink) {
-        new Thread(() -> {
-            try {
-                sleepQuiet(4500);
-                WsClient client = ws;
-                if (client == null || !client.isOpen() || !wsPaired) {
-                    Diag.log("conteudo", "busca na TV sem pareamento "
-                            + "ativo; " + service.name + " só abriu");
-                    postUi(() -> sink.show("Abri o " + service.name
-                            + " na TV, mas não estou conectado para "
-                            + "digitar a busca. Procure \"" + title
-                            + "\" na busca dele com as setas.", MUT));
-                    return;
-                }
-                Diag.log("conteudo", "busca na TV: KEY_SEARCH dentro "
-                        + "do " + service.name);
-                postUi(() -> sendKey("KEY_SEARCH"));
-                boolean ime = waitIme(3500);
-                Diag.log("conteudo", "busca na TV: teclado aberto="
-                        + ime);
-                boolean queued = client.sendText(SamsungProtocol
-                        .inputStringMessage(title));
-                boolean endQueued = queued && client.sendText(
-                        SamsungProtocol.inputEndMessage());
-                Diag.log("conteudo", "busca na TV: texto \"" + title
-                        + "\" enviado=" + queued + " SendInputEnd="
-                        + endQueued);
-                postUi(() -> sink.show(queued
-                        ? "Busquei \"" + title + "\" no "
-                          + service.name + " da TV"
-                          + (ime ? " ✓ Escolha com as setas + OK."
-                                 : " (o teclado da TV não confirmou; "
-                                   + "se não apareceu, abra a lupa "
-                                   + "dele e digite — o título está "
-                                   + "copiado no celular).")
-                        : "Abri o " + service.name + " na TV, mas "
-                          + "não consegui digitar a busca. Procure \""
-                          + title + "\" na lupa dele.",
-                        queued && ime ? OK : MUT));
-            } catch (Throwable e) {
-                Diag.logError("conteudo", "busca na TV falhou", e);
+        try {
+            sleepQuiet(4500);
+            WsClient client = ws;
+            if (client == null || !client.isOpen() || !wsPaired) {
+                Diag.log("conteudo", "busca na TV sem pareamento "
+                        + "ativo; " + service.name + " só abriu");
+                postUi(() -> sink.show("Abri o " + service.name
+                        + " na TV, mas não estou conectado para "
+                        + "digitar a busca. Procure \"" + title
+                        + "\" na busca dele com as setas.", MUT));
+                return;
             }
-        }, "tv-content-search").start();
+            Diag.log("conteudo", "busca na TV: KEY_SEARCH dentro "
+                    + "do " + service.name);
+            postUi(() -> sendKey("KEY_SEARCH"));
+            boolean ime = waitIme(3500);
+            Diag.log("conteudo", "busca na TV: teclado aberto="
+                    + ime);
+            boolean queued = client.sendText(SamsungProtocol
+                    .inputStringMessage(title));
+            boolean endQueued = queued && client.sendText(
+                    SamsungProtocol.inputEndMessage());
+            Diag.log("conteudo", "busca na TV: texto \"" + title
+                    + "\" enviado=" + queued + " SendInputEnd="
+                    + endQueued);
+            postUi(() -> sink.show(queued
+                    ? "Busquei \"" + title + "\" no "
+                      + service.name + " da TV"
+                      + (ime ? " ✓ Escolha com as setas + OK."
+                             : " (o teclado da TV não confirmou; "
+                               + "se não apareceu, abra a lupa "
+                               + "dele e digite — o título está "
+                               + "copiado no celular).")
+                    : "Abri o " + service.name + " na TV, mas "
+                      + "não consegui digitar a busca. Procure \""
+                      + title + "\" na lupa dele.",
+                    queued && ime ? OK : MUT));
+        } catch (Throwable e) {
+            Diag.logError("conteudo", "busca na TV falhou", e);
+        }
     }
 
     /** Copia o título (reserva se a busca não preencher). */

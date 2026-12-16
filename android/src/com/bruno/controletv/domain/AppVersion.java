@@ -34,8 +34,8 @@ import java.util.regex.Pattern;
 public final class AppVersion {
     private AppVersion() {}
 
-    public static final String VERSION_NAME = "3.10.0";
-    public static final int VERSION_CODE = 31;
+    public static final String VERSION_NAME = "3.10.1";
+    public static final int VERSION_CODE = 32;
     /** Data da entrega desta versão (AAAA-MM-DD). */
     public static final String BUILD_DATE = "2026-12-16";
 
@@ -62,6 +62,23 @@ public final class AppVersion {
     private static final List<Entry> CHANGELOG = new ArrayList<>();
     static {
         // Mais nova primeiro. Datas = dia da entrega ao Bruno.
+        CHANGELOG.add(new Entry("3.10.1", 32, "2026-12-16",
+                "Correções do diagnóstico real na TV: o "
+                + "Chromecast salvo inalcançável não é mais "
+                + "tentado a cada 2 segundos (espera crescente "
+                + "2/5/10/20/40/60s, para após falhas seguidas "
+                + "e nunca reconecta em loop o aparelho não "
+                + "selecionado; busca, seleção ou toque "
+                + "liberam de novo). Abrir/buscar virou fila: "
+                + "o segundo pedido executa em ordem em vez de "
+                + "ser ignorado, com aviso da posição; o nome "
+                + "do serviço nunca vira busca dentro dele "
+                + "(só abre o app) e ID/link do YouTube vai "
+                + "para o YouTube, nunca busca em streaming. "
+                + "Fechar aplicativo confere de novo quando a "
+                + "TV não responde e relata com honestidade: "
+                + "fechado confirmado, ainda aberto ou não "
+                + "foi possível confirmar."));
         CHANGELOG.add(new Entry("3.10.0", 31, "2026-12-16",
                 "Touchpad no Controle Samsung: deslize para "
                 + "navegar com as setas (com aceleração), "

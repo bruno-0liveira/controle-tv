@@ -1,9 +1,29 @@
-# Arquitetura — CastControl (v3.10.0)
+# Arquitetura — CastControl (v3.10.1)
 
 App Android nativo em **Java puro, sem dependências e sem Gradle**
 (`android/build.sh`: aapt2 + javac + d8 + zipalign + apksigner).
 UI em Views programáticas (sem XML de layout), textos em pt-BR,
 código e nomes em inglês. Pacote base: `com.bruno.controletv`.
+
+## Novidades v3.10.1 — correções do diagnóstico real
+
+- `domain/ReconnectPolicy` (pura): gate de reconexão do
+  Chromecast — automático só no selecionado, backoff
+  2/5/10/20/40/60s, para após 6 falhas seguidas até
+  busca/seleção/toque; diagnóstico 1 linha por mudança de
+  estado + contagem de suprimidas (também no
+  `ChromecastClient`). Relógio/vigia e sonda leve não
+  conectam aparelho não selecionado (sonda usa mDNS).
+- `domain/LaunchQueue` (pura): fila serial de abrir/buscar
+  (FIFO, máx. 4 esperando, repetido não duplica, cheia
+  avisa). Abrir+buscar na Samsung é um trabalho só.
+- `catalog/ContentSearch.classify`: nome do serviço/vazio
+  = só abrir; ID (11 chars) ou link do YouTube = YouTube;
+  resto = busca. Nunca buscar o serviço dentro dele nem
+  ID de vídeo em streaming.
+- `TvApps.CloseCheck`: conferência de fechamento repete
+  também sem resposta (HTTP -1/null, até 4 checagens com
+  espera) e só "fechado confirmado" conta como fechado.
 
 ## Novidades v3.10.0 — touchpad, TV Plus, voz
 

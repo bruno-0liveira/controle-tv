@@ -77,6 +77,15 @@ Chromecast. Java puro, sem dependências e sem Gradle.
   atualização, Smart Hub automático, atalhos,
   recomendações/anúncios, imagem, energia e cache na tela
   da TV — configuração da TV não é alterável por comando.
+- **Correções do diagnóstico real** (v3.10.1): Chromecast
+  salvo inalcançável não é tentado a cada 2s (backoff
+  2/5/10/20/40/60s, para após falhas seguidas, nunca
+  reconecta em loop o aparelho não selecionado); abrir/
+  buscar virou fila serial (2º pedido executa em ordem,
+  com aviso); nome do serviço nunca vira busca dentro
+  dele e ID/link do YouTube vai p/ o YouTube; fechar app
+  confere de novo sem resposta da TV e relata fechado/
+  ainda aberto/não confirmado com honestidade.
 - **Touchpad** (v3.10.0, Controle Samsung): deslizar move
   o foco com aceleração, toque = OK, dois dedos = Voltar,
   segurar = Opções; sensibilidade em Configurações

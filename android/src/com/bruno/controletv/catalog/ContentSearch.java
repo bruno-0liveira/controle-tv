@@ -101,6 +101,122 @@ public final class ContentSearch {
         return null;
     }
 
+    // ---------------- v3.10.1: pedido confuso nunca vira busca errada
+    // Diagnóstico real (2026-12-16): buscar "Prime Video" DENTRO
+    // do Prime Video; ID de vídeo do YouTube (11 caracteres)
+    // virando busca na Netflix. O parser abaixo classifica o
+    // pedido antes de executar: nome do serviço/vazio = só
+    // abrir o app; ID/link do YouTube = YouTube; resto = busca.
+
+    /** Para onde um pedido de abrir/buscar deve ir. */
+    public enum Route {
+        /** Buscar o título dentro do serviço. */
+        SEARCH,
+        /** Só abrir o aplicativo (sem buscar nada). */
+        OPEN_ONLY,
+        /** É vídeo do YouTube: tocar no YouTube, nunca buscar
+         *  o ID/link num serviço de streaming. */
+        YOUTUBE
+    }
+
+    public static final class Request {
+        public final Route route;
+        /** Serviço alvo (no YOUTUBE, null). */
+        public final Service service;
+        /** Título a buscar (só no SEARCH; senão ""). */
+        public final String title;
+        /** ID do vídeo (só no YOUTUBE; senão null). */
+        public final String videoId;
+        /** Motivo curto p/ tela/diagnóstico. */
+        public final String reason;
+
+        Request(Route route, Service service, String title,
+                String videoId, String reason) {
+            this.route = route;
+            this.service = service;
+            this.title = title == null ? "" : title;
+            this.videoId = videoId;
+            this.reason = reason;
+        }
+    }
+
+    /**
+     * ID de vídeo do YouTube contido no texto, ou null:
+     * link (youtube.com/watch?v=, youtu.be/, /shorts/, /embed/,
+     * /live/, music.youtube.com) ou o ID pelado de 11
+     * caracteres [A-Za-z0-9_-]. ID pelado exige sinal de ID
+     * (dígito, -/_ ou maiúscula+minúscula) para um título de
+     * uma palavra só com 11 letras não virar vídeo por engano.
+     */
+    public static String youtubeVideoIdFrom(String text) {
+        if (text == null) return null;
+        String t = text.trim();
+        if (t.isEmpty()) return null;
+        java.util.regex.Matcher url = java.util.regex.Pattern
+                .compile("(?i)(?:youtube\\.com/(?:watch\\?[^\\s]*?v=|shorts/|embed/|live/|v/)"
+                        + "|youtu\\.be/)([A-Za-z0-9_-]{11})")
+                .matcher(t);
+        if (url.find()) return url.group(1);
+        if (t.matches("[A-Za-z0-9_-]{11}")
+                && (t.matches(".*[0-9_-].*")
+                        || (t.matches(".*[a-z].*")
+                                && t.matches(".*[A-Z].*")))) {
+            return t;
+        }
+        return null;
+    }
+
+    /** O "título" é só o nome de um serviço conhecido? */
+    public static Service serviceNamedByTitle(String title) {
+        if (title == null) return null;
+        String t = TvApps.normalize(title).trim()
+                .replaceAll(" +", " ");
+        if (t.isEmpty() || t.contains("youtube")
+                || t.equals("you tube")) {
+            return null;
+        }
+        Service svc = byName(t);
+        if (svc != null
+                && (TvApps.normalize(svc.name).equals(t)
+                        || t.equals("max") || t.equals("hbo")
+                        || t.equals("prime") || t.equals("amazon")
+                        || t.equals("disney")
+                        || t.equals("paramount")
+                        || t.equals("globo") || t.equals("apple"))) {
+            return svc;
+        }
+        return null;
+    }
+
+    /**
+     * Classifica "buscar <title> no <serviceName>": ID/link do
+     * YouTube vai p/ o YouTube; título vazio/genérico ou igual
+     * ao nome de um serviço só abre o aplicativo (o nome do
+     * serviço NUNCA vira título de busca); resto busca normal.
+     * Serviço desconhecido volta null (quem chama avisa).
+     */
+    public static Request classify(String title,
+                                   String serviceName) {
+        String videoId = youtubeVideoIdFrom(title);
+        if (videoId != null) {
+            return new Request(Route.YOUTUBE, null, "", videoId,
+                    "ID/link do YouTube não é busca em streaming");
+        }
+        Service service = byName(serviceName);
+        if (service == null) return null;
+        Service named = serviceNamedByTitle(title);
+        if (named != null) {
+            return new Request(Route.OPEN_ONLY, named, "", null,
+                    "o título era o nome do serviço; só abrir");
+        }
+        if (!isUsableTitle(title)) {
+            return new Request(Route.OPEN_ONLY, service, "", null,
+                    "sem título para buscar; só abrir");
+        }
+        return new Request(Route.SEARCH, service, title.trim(),
+                null, "buscar título no serviço");
+    }
+
     /** Título utilizável? (não vazio, não genérico "filme"/"série") */
     public static boolean isUsableTitle(String title) {
         if (title == null) return false;

@@ -4,6 +4,35 @@ Registro das versões até a v3.5.1, quando o aplicativo se chamava **Controle T
 
 ---
 
+## v3.10.1 — correções do diagnóstico real (BU8000)
+
+- **Spam de reconexão do Chromecast corrigido**: dezenas de
+  tentativas ~2s p/ Chromecast salvo inalcançável
+  (EHOSTUNREACH) mesmo com a TV selecionada. Agora
+  `domain/ReconnectPolicy`: automático só no selecionado,
+  backoff 2/5/10/20/40/60s, para após 6 falhas seguidas
+  até nova busca/seleção manual/toque; relógio/vigia e
+  sonda leve não conectam não selecionado (sonda usa
+  mDNS); diagnóstico resumido (1 linha por mudança de
+  estado + falhas suprimidas contadas).
+- **Busca de conteúdo confusa corrigida**: fila serial de
+  abrir/buscar (`domain/LaunchQueue`) — 2º pedido executa
+  em ordem com aviso de posição (antes: HBO ignorado
+  porque abrir em andamento); `ContentSearch.classify` —
+  nome do serviço nunca vira título (só abre o app),
+  vazio/genérico só abre, ID/link do YouTube vai p/ o
+  YouTube (nunca busca em streaming).
+- **Fechamento conferido com honestidade**: conferência
+  repete também com HTTP -1/null (caso Netflix; antes
+  desistia e contava como fechado), até 4 checagens com
+  espera fora da UI; relatório fechado confirmado /
+  ainda aberto / não foi possível confirmar.
+- Não quebrado (provado no diagnóstico): pareamento sem
+  novo pedido, Tocando na TV, teclas, touchpad, busca
+  automática, abrir/fechar apps HTTP 200.
+- 529 testes JVM (36 novos/atualizados). `update.json`
+  v3.10.1 na main; falta a Release manual v3.10.1 com o APK.
+
 ## v3.10.0 — touchpad, Samsung TV Plus, Alexa/voz
 
 - **Touchpad** no Controle Samsung: deslizar = setas com

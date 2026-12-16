@@ -234,6 +234,22 @@ public final class ChromecastClient {
         }, "cast-duration").start();
     }
 
+    // v3.10.1: diagnóstico resumido — só a 1ª falha seguida
+    // vira linha de erro; as demais contam suprimidas e o
+    // resumo sai ao conectar (spam EHOSTUNREACH no real).
+    private final AtomicInteger consecutiveFailures =
+            new AtomicInteger();
+    private final AtomicInteger suppressedFailures =
+            new AtomicInteger();
+
+    private void logFailure(String what, Throwable e) {
+        if (consecutiveFailures.incrementAndGet() == 1) {
+            Diag.logError("cast", what, e);
+        } else {
+            suppressedFailures.incrementAndGet();
+        }
+    }
+
     private volatile String expectedPin;
     private volatile String seenPin;
 
@@ -269,7 +285,7 @@ public final class ChromecastClient {
             try {
                 connectBlocking();
             } catch (Throwable e) {
-                Diag.logError("cast", "conectar no Chromecast " + host
+                logFailure("conectar no Chromecast " + host
                         + " falhou", e);
                 connected = false;
                 if (!closed && listener != null) {
@@ -308,6 +324,12 @@ public final class ChromecastClient {
         socket = s;
         out = s.getOutputStream();
         connected = true;
+        int suppressed = suppressedFailures.getAndSet(0);
+        consecutiveFailures.set(0);
+        if (suppressed > 0) {
+            Diag.log("cast", suppressed + " falha(s) de conexão "
+                    + "anterior(es) suprimida(s) no diagnóstico");
+        }
         Diag.log("cast", "conectado ao Chromecast " + name + " (" + host
                 + ":" + CastProtocol.CAST_PORT + ")");
         send(CastProtocol.RECEIVER_ID, CastProtocol.NS_CONNECTION,
@@ -364,7 +386,7 @@ public final class ChromecastClient {
         } catch (Throwable e) {
             if (!closed) {
                 reason = describe(e);
-                Diag.logError("cast", "leitura do Chromecast caiu", e);
+                logFailure("leitura do Chromecast caiu", e);
             }
         } finally {
             boolean wasConnected = connected;

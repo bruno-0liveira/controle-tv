@@ -429,10 +429,73 @@ public final class TvApps {
         return blockedKnown && !forceFullList;
     }
 
-    /** Conferência de fechamento: vale checar de novo? (app ainda fechando) */
-    public static boolean shouldRecheckClose(Boolean verified, int attempt) {
-        // attempt 0-based da checagem já feita; no máximo 3 checagens.
-        return Boolean.FALSE.equals(verified) && attempt < 2;
+    // ---- Conferência de fechamento (v3.10.1) ----
+    // Diagnóstico real: fechar a Netflix retornou HTTP -1/null
+    // na conferência e o app desistia na 1ª checagem (só
+    // repetia com verified=false), ainda contando como
+    // fechado. Agora null (TV não respondeu) TAMBÉM repete,
+    // poucas vezes com espera, e o estado final é honesto:
+    // fechado / ainda aberto / não foi possível confirmar
+    // (este último nunca conta como fechado).
+
+    /** Estado honesto depois de pedir p/ fechar um app. */
+    public enum CloseCheck {
+        CLOSED, STILL_OPEN, UNCONFIRMED
+    }
+
+    /** Máximo de checagens de estado após o pedido de fechar. */
+    public static final int MAX_CLOSE_CHECKS = 4;
+
+    public static CloseCheck closeCheckState(Boolean verified) {
+        if (Boolean.TRUE.equals(verified)) return CloseCheck.CLOSED;
+        if (Boolean.FALSE.equals(verified)) {
+            return CloseCheck.STILL_OPEN;
+        }
+        return CloseCheck.UNCONFIRMED;
+    }
+
+    /** Conferência de fechamento: vale checar de novo? */
+    public static boolean shouldRecheckClose(Boolean verified,
+                                             int attempt) {
+        // attempt 0-based da checagem já feita. Repete se ainda
+        // aberto OU se a TV não respondeu (null/HTTP -1).
+        return !Boolean.TRUE.equals(verified)
+                && attempt < MAX_CLOSE_CHECKS - 1;
+    }
+
+    /** Espera antes da checagem nº attempt (0-based). */
+    public static long closeCheckDelayMs(int attempt) {
+        long[] delays = {800L, 1000L, 1500L, 2000L};
+        if (attempt < 0) return delays[0];
+        return delays[Math.min(attempt, delays.length - 1)];
+    }
+
+    /** Só fechado confirmado conta como fechado. */
+    public static boolean countsAsClosed(CloseCheck state) {
+        return state == CloseCheck.CLOSED;
+    }
+
+    /** Linha honesta do relatório de fechamento de um app. */
+    public static String closeReportLine(String appName, int code,
+                                         CloseCheck state) {
+        String name = appName == null ? "App" : appName;
+        if (state == CloseCheck.CLOSED) {
+            return name + ": fechado ✓ (confirmado na TV)";
+        }
+        if (state == CloseCheck.STILL_OPEN) {
+            return name + ": ainda aberto (a TV não fechou)";
+        }
+        if (code >= 200 && code < 300) {
+            return name + ": pedido aceito, mas não foi possível "
+                    + "confirmar se fechou";
+        }
+        if (code == -1) {
+            return name + ": a TV não respondeu ao pedido nem à "
+                    + "conferência — não foi possível confirmar "
+                    + "se fechou";
+        }
+        return name + ": a TV não permitiu (HTTP " + code
+                + ") e não foi possível confirmar se fechou";
     }
 
     /** Abrir app: repetir uma vez só quando a TV não respondeu (-1). */

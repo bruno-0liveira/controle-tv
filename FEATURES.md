@@ -1,4 +1,4 @@
-# Funcionalidades — onde fica e como foi verificada (v3.10.0 — CastControl)
+# Funcionalidades — onde fica e como foi verificada (v3.10.1 — CastControl)
 
 Auditoria da v3.2.0; **desduplicação da v3.9.0** (pedido do
 Bruno: "muitas funções duplicadas, tanto no controle quanto
@@ -9,7 +9,7 @@ aparelho selecionado; **Assistir** = listas guardadas;
 **Configurações** = ajustes/rede/perfil. Atalho só de
 navegação (um botão), nunca o cartão inteiro duplicado.
 Verificação: **JVM** = teste automatizado em
-`android/tests/TestMain.java` (493 testes); **manual** = só
+`android/tests/TestMain.java` (529 testes); **manual** = só
 confirma no aparelho do Bruno (TV/Chromecast reais).
 
 | Função | Onde fica | Verificação |
@@ -18,7 +18,9 @@ confirma no aparelho do Bruno (TV/Chromecast reais).
 | **Busca automática de aparelhos** (ao abrir/voltar/periódico, botão único **🔍 Buscar aparelhos**) | Início (interruptor em Configurações avançadas) | JVM (AutoDiscovery) + manual |
 | Resumo "tocando agora" (uma linha, toque leva ao Controle) | Início | JVM + manual |
 | Aplicativos do aparelho selecionado (grade; só favoritos por padrão após Organizar, Mostrar todos volta) | Início | JVM (OrganizeTv.showInGrid) + manual |
-| Buscar filme/série por título+serviço | Início | JVM + manual |
+| Buscar filme/série por título+serviço (fila serial abrir/buscar: 2º pedido executa em ordem c/ aviso; nome do serviço só abre; ID/link YouTube vai p/ YouTube) | Início | JVM (LaunchQueue/ContentSearch.classify) + manual |
+| Reconexão Chromecast sem spam (backoff 2/5/10/20/40/60s, para após 6 falhas, não selecionado não reconecta em loop; busca/seleção/toque liberam) | automática | JVM (ReconnectPolicy) + manual |
+| Fechar apps c/ conferência honesta (repete sem resposta HTTP -1/null; fechado/ainda aberto/não confirmado) | Controle (Samsung) | JVM (TvApps.CloseCheck) + manual na TV real |
 | YouTube busca + resultados | Início | JVM + manual |
 | Catálogo/novidades dos streamings | Início | JVM + manual |
 | Continuar assistindo, fila, favoritos ★, já assistidos, minhas buscas | Assistir | JVM + manual |

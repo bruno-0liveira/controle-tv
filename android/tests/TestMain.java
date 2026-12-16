@@ -37,6 +37,8 @@ import com.bruno.controletv.profile.VideoHistory;
 import com.bruno.controletv.data.Diag;
 import com.bruno.controletv.data.NetUtil;
 import com.bruno.controletv.data.PrefsMigration;
+import com.bruno.controletv.domain.LaunchQueue;
+import com.bruno.controletv.domain.ReconnectPolicy;
 import com.bruno.controletv.domain.RetryPolicy;
 import com.bruno.controletv.devices.samsung.OptimizeTv;
 import com.bruno.controletv.devices.samsung.OrganizeTv;
@@ -442,14 +444,44 @@ public class TestMain {
         check(!TvApps.shouldSkipFullList(false, false),
                 "sem bloqueio conhecido: tenta lista completa");
 
-        // v1.4: conferência de fechamento repete, abrir/sondar repetem 1×
+        // v3.10.1: conferência repete também sem resposta
+        // (HTTP -1/null, caso real Netflix), até 4 checagens
         check(TvApps.shouldRecheckClose(Boolean.FALSE, 0)
-                && TvApps.shouldRecheckClose(Boolean.FALSE, 1)
-                && !TvApps.shouldRecheckClose(Boolean.FALSE, 2),
-                "fechar: recheca até 3 checagens");
-        check(!TvApps.shouldRecheckClose(Boolean.TRUE, 0)
-                && !TvApps.shouldRecheckClose(null, 0),
-                "fechar: confirmado/desconhecido não recheca");
+                && TvApps.shouldRecheckClose(Boolean.FALSE, 2)
+                && !TvApps.shouldRecheckClose(Boolean.FALSE, 3),
+                "fechar: recheca até 4 checagens");
+        check(TvApps.shouldRecheckClose(null, 0)
+                && TvApps.shouldRecheckClose(null, 2)
+                && !TvApps.shouldRecheckClose(null, 3)
+                && !TvApps.shouldRecheckClose(Boolean.TRUE, 0),
+                "fechar: sem resposta recheca; confirmado para");
+        check(TvApps.closeCheckState(Boolean.TRUE)
+                        == TvApps.CloseCheck.CLOSED
+                && TvApps.closeCheckState(Boolean.FALSE)
+                        == TvApps.CloseCheck.STILL_OPEN
+                && TvApps.closeCheckState(null)
+                        == TvApps.CloseCheck.UNCONFIRMED,
+                "fechar: estados fechado/aberto/não confirmado");
+        check(TvApps.countsAsClosed(TvApps.CloseCheck.CLOSED)
+                && !TvApps.countsAsClosed(
+                        TvApps.CloseCheck.UNCONFIRMED)
+                && !TvApps.countsAsClosed(
+                        TvApps.CloseCheck.STILL_OPEN),
+                "fechar: só confirmado conta como fechado");
+        check(TvApps.closeCheckDelayMs(0) == 800
+                && TvApps.closeCheckDelayMs(3) == 2000
+                && TvApps.closeCheckDelayMs(9) == 2000,
+                "fechar: espera crescente com teto");
+        check(TvApps.closeReportLine("Netflix", -1,
+                        TvApps.CloseCheck.UNCONFIRMED)
+                        .contains("não foi possível confirmar")
+                && TvApps.closeReportLine("Netflix", 200,
+                        TvApps.CloseCheck.CLOSED)
+                        .contains("fechado")
+                && TvApps.closeReportLine("Netflix", 200,
+                        TvApps.CloseCheck.STILL_OPEN)
+                        .contains("ainda aberto"),
+                "fechar: relatório honesto por estado");
         check(TvApps.shouldRetryLaunch(-1, 0)
                 && !TvApps.shouldRetryLaunch(-1, 1)
                 && !TvApps.shouldRetryLaunch(404, 0)
@@ -1232,9 +1264,9 @@ public class TestMain {
 
 
         // --- v2.1 versionamento (pedido do Bruno: controle maior)
-        check(AppVersion.VERSION_NAME.equals("3.10.0")
-                && AppVersion.VERSION_CODE == 31
-                && AppVersion.label().contains("3.10.0"),
+        check(AppVersion.VERSION_NAME.equals("3.10.1")
+                && AppVersion.VERSION_CODE == 32
+                && AppVersion.label().contains("3.10.1"),
                 "versao v2.1: nome semantico + codigo");
         check(AppVersion.compare("2.1.0", "2.0") > 0
                 && AppVersion.compare("2.0", "2.0.0") == 0
@@ -1244,8 +1276,8 @@ public class TestMain {
                 "versao v2.1: comparacao semantica");
         java.util.List<AppVersion.Entry> changelog =
                 AppVersion.changelog();
-        boolean changelogOk = changelog.size() == 31
-                && changelog.get(0).versionName.equals("3.10.0")
+        boolean changelogOk = changelog.size() == 32
+                && changelog.get(0).versionName.equals("3.10.1")
                 && changelog.get(changelog.size() - 1).versionName
                         .equals("1.0");
         for (int i = 1; i < changelog.size(); i++) {
@@ -1257,10 +1289,10 @@ public class TestMain {
         check(changelogOk
                 && AppVersion.changelogText().contains("v1.0")
                 && AppVersion.shareText("TV Samsung: teste")
-                        .contains("3.10.0"),
+                        .contains("3.10.1"),
                 "versao v2.1: historico completo e ordenado");
         UpdateManifest legacyManifest = UpdateManifest.parse(
-                "{\"versionName\":\"3.10.1\",\"versionCode\":32,"
+                "{\"versionName\":\"3.10.2\",\"versionCode\":33,"
                 + "\"apkUrl\":\"https://exemplo.com/app.apk\","
                 + "\"sha256\":\"" + "b".repeat(64) + "\","
                 + "\"notes\":\"novidades\"}");
@@ -2348,7 +2380,7 @@ public class TestMain {
                 && Settings.showCastControls(true, true)
                 && !Settings.showCastControls(true, false),
                 "v3.0 controles pelo contexto do aparelho");
-        check(AppVersion.changelog().get(13).versionCode == 18,
+        check(AppVersion.changelog().get(14).versionCode == 18,
                 "v3.0 historico preservado");
 
 
@@ -3829,6 +3861,146 @@ public class TestMain {
                 && "Samsung TV Plus".equals(tvPlusCh.appName),
                 "voz canal X do TV Plus");
 
+
+        // --- v3.10.1: reconexão Chromecast sem spam
+        check(ReconnectPolicy.delayAfterFailures(1) == 2000
+                && ReconnectPolicy.delayAfterFailures(2) == 5000
+                && ReconnectPolicy.delayAfterFailures(3) == 10000
+                && ReconnectPolicy.delayAfterFailures(4) == 20000
+                && ReconnectPolicy.delayAfterFailures(5) == 40000
+                && ReconnectPolicy.delayAfterFailures(6) == 60000
+                && ReconnectPolicy.delayAfterFailures(20) == 60000,
+                "reconexão: backoff 2/5/10/20/40/60s com teto");
+        ReconnectPolicy.Gate rg = new ReconnectPolicy.Gate();
+        check(rg.tryAcquire(0, false,
+                        ReconnectPolicy.Trigger.AUTOMATIC) == -1,
+                "reconexão: automático não tenta não selecionado");
+        check(rg.tryAcquire(0, true,
+                        ReconnectPolicy.Trigger.AUTOMATIC) == 0,
+                "reconexão: automático tenta selecionado");
+        check(rg.recordFailure(0),
+                "reconexão: 1ª falha vira linha de diagnóstico");
+        check(rg.tryAcquire(1000, true,
+                        ReconnectPolicy.Trigger.AUTOMATIC) == -1
+                && rg.tryAcquire(2000, true,
+                        ReconnectPolicy.Trigger.AUTOMATIC) == 0,
+                "reconexão: respeita o backoff de 2s");
+        check(!rg.recordFailure(2000) && rg.suppressedDiag() == 1,
+                "reconexão: 2ª falha suprimida e contada");
+        check(rg.tryAcquire(3000, false,
+                        ReconnectPolicy.Trigger.MANUAL) == 1
+                && rg.failures() == 0 && !rg.stopped(),
+                "reconexão: toque libera, zera e devolve suprimidas");
+        ReconnectPolicy.Gate rg2 = new ReconnectPolicy.Gate();
+        long t = 0;
+        boolean lastLogged = false;
+        for (int i = 0; i < ReconnectPolicy.MAX_AUTO_FAILURES;
+                i++) {
+            check(rg2.tryAcquire(t, true,
+                            ReconnectPolicy.Trigger.AUTOMATIC) == 0,
+                    "reconexão: tentativa automática " + (i + 1));
+            lastLogged = rg2.recordFailure(t);
+            t += ReconnectPolicy.delayAfterFailures(i + 1);
+        }
+        check(rg2.stopped() && lastLogged
+                && rg2.tryAcquire(t + 999999, true,
+                        ReconnectPolicy.Trigger.AUTOMATIC) == -1,
+                "reconexão: para após falhas seguidas (com linha)");
+        check(rg2.tryAcquire(t, false,
+                        ReconnectPolicy.Trigger.SEARCH) >= 0
+                && !rg2.stopped(),
+                "reconexão: nova busca libera de novo");
+        rg2.recordFailure(t);
+        check(rg2.recordSuccess() == 0 && rg2.failures() == 0,
+                "reconexão: sucesso zera o gate");
+        check(ReconnectPolicy.isUserTrigger(
+                        ReconnectPolicy.Trigger.SELECTION)
+                && !ReconnectPolicy.isUserTrigger(
+                        ReconnectPolicy.Trigger.AUTOMATIC),
+                "reconexão: seleção é gatilho do usuário");
+
+        // --- v3.10.1: fila serial de abrir/buscar
+        LaunchQueue<String> lq = new LaunchQueue<>();
+        check(lq.offer("tv:prime", "Abrir Prime Video", "a").offer
+                        == LaunchQueue.Offer.START_NOW
+                && lq.isBusy(),
+                "fila: primeiro pedido começa já");
+        LaunchQueue.Result second = lq.offer("tv:hbo",
+                "Abrir HBO Max", "b");
+        check(second.offer == LaunchQueue.Offer.QUEUED
+                && second.position == 1,
+                "fila: segundo pedido entra na fila (não some)");
+        check(lq.offer("tv:netflix", "Abrir Netflix", "c")
+                        .position == 2
+                && lq.pendingCount() == 2,
+                "fila: ordem de chegada preservada");
+        check(lq.offer("tv:hbo", "Abrir HBO Max", "b2").offer
+                        == LaunchQueue.Offer.DUPLICATE
+                && lq.offer("tv:prime", "Abrir Prime Video", "a2")
+                        .offer == LaunchQueue.Offer.DUPLICATE,
+                "fila: repetido não duplica (avisa)");
+        LaunchQueue.Entry<String> next = lq.finish();
+        check(next != null && "b".equals(next.item)
+                && "Abrir HBO Max".equals(lq.runningLabel()),
+                "fila: finish executa o próximo em ordem");
+        check("c".equals(lq.finish().item)
+                && lq.finish() == null && !lq.isBusy(),
+                "fila: esvazia em ordem e libera");
+        LaunchQueue<String> full = new LaunchQueue<>();
+        full.offer("k0", "rodando", "0");
+        for (int i = 1; i <= LaunchQueue.MAX_PENDING; i++) {
+            full.offer("k" + i, "esperando " + i, "" + i);
+        }
+        check(full.offer("kx", "extra", "x").offer
+                        == LaunchQueue.Offer.FULL,
+                "fila: cheia recusa com aviso (não silêncio)");
+
+        // --- v3.10.1: parser abrir/buscar confuso
+        ContentSearch.Request primeSelf = ContentSearch.classify(
+                "Prime Video", "Prime Video");
+        check(primeSelf.route == ContentSearch.Route.OPEN_ONLY
+                && "Prime Video".equals(primeSelf.service.name),
+                "parser: nome do serviço só abre, nunca busca");
+        check(ContentSearch.classify("", "Netflix").route
+                        == ContentSearch.Route.OPEN_ONLY
+                && ContentSearch.classify("filme", "Netflix").route
+                        == ContentSearch.Route.OPEN_ONLY
+                && ContentSearch.classify(null, "HBO Max").route
+                        == ContentSearch.Route.OPEN_ONLY,
+                "parser: vazio/genérico só abre o app");
+        ContentSearch.Request ytId = ContentSearch.classify(
+                "dQw4w9WgXcQ", "Netflix");
+        check(ytId.route == ContentSearch.Route.YOUTUBE
+                && "dQw4w9WgXcQ".equals(ytId.videoId),
+                "parser: ID YouTube não vira busca na Netflix");
+        check("dQw4w9WgXcQ".equals(ContentSearch
+                        .youtubeVideoIdFrom(
+                                "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=3"))
+                && "dQw4w9WgXcQ".equals(ContentSearch
+                        .youtubeVideoIdFrom(
+                                "https://youtu.be/dQw4w9WgXcQ"))
+                && "dQw4w9WgXcQ".equals(ContentSearch
+                        .youtubeVideoIdFrom(
+                                "youtube.com/shorts/dQw4w9WgXcQ")),
+                "parser: link YouTube (watch/youtu.be/shorts)");
+        check(ContentSearch.youtubeVideoIdFrom("Matrix") == null
+                && ContentSearch.youtubeVideoIdFrom(
+                        "interstelar") == null
+                && ContentSearch.classify("Matrix", "Netflix")
+                        .route == ContentSearch.Route.SEARCH,
+                "parser: título normal continua busca");
+        ContentSearch.Request normal = ContentSearch.classify(
+                "Duna Parte 2", "hbo");
+        check(normal.route == ContentSearch.Route.SEARCH
+                && "Duna Parte 2".equals(normal.title)
+                && "HBO Max".equals(normal.service.name),
+                "parser: busca normal título+serviço");
+        check(ContentSearch.classify("Netflix", "Prime Video")
+                        .service.name.equals("Netflix"),
+                "parser: título-serviço abre aquele serviço");
+        check(ContentSearch.classify("Matrix", "inexistente")
+                        == null,
+                "parser: serviço desconhecido volta null");
 
         System.out.println("TODOS OS " + checks + " TESTES PASSARAM");
     }

@@ -1,8 +1,8 @@
 {
-  "versionCode": 31,
-  "versionName": "3.10.0",
-  "apkUrl": "https://github.com/bruno-0liveira/controle-tv/releases/download/v3.10.0/controle-tv-bruno.apk",
-  "sha256": "5f1e8b739a862d867dc76a57c262b0dda420aeb7b81f4c46a0ee14a2e50a6989",
-  "sizeBytes": 361030,
-  "notes": "Touchpad no Controle Samsung (deslizar=setas com aceleração, toque=OK, dois dedos=Voltar, segurar=Opções; sensibilidade ajustável), Samsung TV Plus no Início (canais gratuitos pelo celular, lista inicial curada com busca/favoritos, abre na TV e tenta sintonizar pelo número; voz 'abre o Samsung TV Plus' e 'coloca no canal 2042 do TV Plus'), guia da Alexa da TV com limite Bluetooth/LAN e voz com fonte/HDMI/menu/início, Gerenciar apps sem teclas repetidas. Instala por cima, sem perder dados."
+  "versionCode": 32,
+  "versionName": "3.10.1",
+  "apkUrl": "https://github.com/bruno-0liveira/controle-tv/releases/download/v3.10.1/controle-tv-bruno.apk",
+  "sha256": "77390dc993f018a13a9a67585d575eb2f859058549bcc05f7b2a6500b8de93aa",
+  "sizeBytes": 369222,
+  "notes": "Correções do diagnóstico real: Chromecast inalcançável sem tentativas a cada 2s (espera crescente e para sozinho; aparelho não selecionado não reconecta em loop), abrir/buscar em fila (segundo pedido executa em ordem, com aviso), nome do serviço nunca vira busca e ID/link do YouTube vai para o YouTube, fechar app confere de novo sem resposta e relata fechado/ainda aberto/não confirmado. Instala por cima, sem perder dados."
 }
