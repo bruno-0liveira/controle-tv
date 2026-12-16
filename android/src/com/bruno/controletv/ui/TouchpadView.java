@@ -23,6 +23,33 @@ import java.util.List;
 public final class TouchpadView extends View {
     public interface Listener {
         void onTouchpadKey(String key);
+        /** Modo mouse (v3.11.0): deslocamento do dedo em px. */
+        default void onMouseDelta(float dx, float dy) {}
+        /** Modo mouse: toque = clique esquerdo, 2 dedos = direito. */
+        default void onMouseClick(boolean left) {}
+    }
+
+    private TouchpadGestures.Mode mode =
+            TouchpadGestures.Mode.ARROWS;
+    private float lastX, lastY, downX, downY;
+    private long downAt;
+    private int maxPointers;
+    private boolean movedFar;
+
+    public void setMode(TouchpadGestures.Mode mode) {
+        this.mode = mode == null
+                ? TouchpadGestures.Mode.ARROWS : mode;
+        setContentDescription(this.mode
+                == TouchpadGestures.Mode.MOUSE
+                ? "Mouse da TV: deslize para mover o ponteiro, "
+                        + "toque para clicar, dois dedos para "
+                        + "clique direito, segure para opções. "
+                        + "Se o ponteiro não aparecer, troque "
+                        + "para o modo Setas."
+                : "Touchpad da TV: deslize para navegar com "
+                        + "as setas, toque para OK, dois dedos "
+                        + "para voltar, segure para opções.");
+        invalidate();
     }
 
     private final TouchpadGestures.Engine engine;
@@ -85,7 +112,9 @@ public final class TouchpadView extends View {
             canvas.drawCircle(touchX, touchY, 26f, dotPaint);
         } else {
             textPaint.setTextSize(getHeight() * 0.09f);
-            canvas.drawText("Deslize aqui · toque = OK",
+            canvas.drawText(mode == TouchpadGestures.Mode.MOUSE
+                        ? "Deslize p/ mover o ponteiro · toque = clique"
+                        : "Deslize aqui · toque = OK",
                     getWidth() / 2f, getHeight() / 2f,
                     textPaint);
         }
@@ -103,12 +132,19 @@ public final class TouchpadView extends View {
                 trail.clear();
                 touchX = event.getX();
                 touchY = event.getY();
+                lastX = downX = touchX;
+                lastY = downY = touchY;
+                downAt = now;
+                maxPointers = event.getPointerCount();
+                movedFar = false;
                 trail.add(new float[]{touchX, touchY});
                 engine.onDown(touchX, touchY, now,
                         event.getPointerCount());
                 invalidate();
                 return true;
             case MotionEvent.ACTION_POINTER_DOWN:
+                maxPointers = Math.max(maxPointers,
+                        event.getPointerCount());
                 engine.onPointerDown(event.getPointerCount());
                 return true;
             case MotionEvent.ACTION_MOVE:
@@ -116,11 +152,41 @@ public final class TouchpadView extends View {
                 touchY = event.getY();
                 trail.add(new float[]{touchX, touchY});
                 if (trail.size() > 60) trail.remove(0);
-                emit(engine.onMove(touchX, touchY, now));
+                if (Math.abs(touchX - downX) > 24
+                        || Math.abs(touchY - downY) > 24) {
+                    movedFar = true;
+                }
+                if (mode == TouchpadGestures.Mode.MOUSE) {
+                    if (listener != null
+                            && event.getPointerCount() == 1) {
+                        listener.onMouseDelta(touchX - lastX,
+                                touchY - lastY);
+                    }
+                } else {
+                    emit(engine.onMove(touchX, touchY, now));
+                }
+                lastX = touchX;
+                lastY = touchY;
                 invalidate();
                 return true;
             case MotionEvent.ACTION_UP:
-                emit(engine.onUp(now));
+                if (mode == TouchpadGestures.Mode.MOUSE) {
+                    if (listener != null && !movedFar) {
+                        if (maxPointers >= 2) {
+                            listener.onMouseClick(false);
+                        } else if (now - downAt
+                                >= TouchpadGestures
+                                        .LONG_PRESS_MS) {
+                            listener.onTouchpadKey(
+                                    TouchpadGestures.KEY_TOOLS);
+                        } else if (now - downAt
+                                <= TouchpadGestures.TAP_MAX_MS) {
+                            listener.onMouseClick(true);
+                        }
+                    }
+                } else {
+                    emit(engine.onUp(now));
+                }
                 touchX = touchY = -1;
                 trail.clear();
                 if (getParent() != null) {

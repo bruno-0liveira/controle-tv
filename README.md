@@ -77,6 +77,29 @@ Chromecast. Java puro, sem dependências e sem Gradle.
   atualização, Smart Hub automático, atalhos,
   recomendações/anúncios, imagem, energia e cache na tela
   da TV — configuração da TV não é alterável por comando.
+- **4 abas profissionais** (v3.11.0): **Início** = controle
+  remoto essencial (power/volume/canal/D-pad/play, sem
+  catálogo); **Catálogo** = busca, Samsung TV Plus bem
+  visível, YouTube, novidades e listas; **Touch** =
+  touchpad/mouse, tocando agora e progresso;
+  **Configurações** = aparelhos/perfil/tema/avançado.
+  Interface por **contexto estrito**: TV selecionada só
+  mostra funções da TV, Chromecast só as dele; aparelho
+  discreto no topo (toque troca). TV Plus não some mais
+  com Chromecast selecionado (atalho claro p/ abrir na
+  TV); sem grade pública estável, a programação aparece
+  no guia do TV Plus na própria TV.
+- **Mouse na TV** (v3.11.0, experimental): modo Mouse no
+  touchpad move o ponteiro pelo canal
+  `ProcessMouseDevice` que a TV anunciou
+  (`ms.remote.touchEnable`; evidência samsungctl/openHAB),
+  toque clica, dois dedos clique direito; modo Setas
+  continua como reserva se o app da TV ignorar ponteiro.
+- **Excluir app** (v3.11.0): guia pelo gerenciamento de
+  armazenamento da TV (Configurações → Suporte/Geral →
+  Gerenciamento de dispositivo → Gerenciar
+  armazenamento; confirmado na BU8000), conferindo depois
+  por sondagem; pré-instalado só atalho/cache.
 - **Correções do diagnóstico real** (v3.10.1): Chromecast
   salvo inalcançável não é tentado a cada 2s (backoff
   2/5/10/20/40/60s, para após falhas seguidas, nunca

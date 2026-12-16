@@ -80,6 +80,41 @@ public final class SamsungProtocol {
              + "{\"TypeOfRemote\":\"SendInputEnd\"}}";
     }
 
+    /**
+     * Mouse/ponteiro na TV (v3.11.0): a BU8000 emitiu
+     * ms.remote.touchEnable/touchDisable no diagnóstico real.
+     * Protocolo com evidência na comunidade (samsungctl
+     * RemoteWebsocket.Mouse, openHAB Samsung TV binding):
+     * method ms.remote.control, TypeOfRemote
+     * ProcessMouseDevice, Cmd Move/LeftClick/RightClick e
+     * Position {x, y, Time} no Move. Coordenadas tratadas
+     * como deslocamento relativo do touchpad (como um mouse);
+     * se o firmware ignorar, o modo Setas continua disponível
+     * e o diagnóstico registra touchEnable/Disable recebidos.
+     * Não há press/release de botão documentado: arrastar com
+     * botão segurado não é prometido.
+     */
+    public static String mouseMoveMessage(int dx, int dy,
+                                          long timeMs) {
+        return "{\"method\":\"ms.remote.control\",\"params\":{"
+             + "\"Cmd\":\"Move\",\"TypeOfRemote\":"
+             + "\"ProcessMouseDevice\",\"Position\":{\"x\":"
+             + dx + ",\"y\":" + dy + ",\"Time\":\""
+             + timeMs + "\"}}}";
+    }
+
+    public static String mouseClickMessage(boolean left) {
+        return "{\"method\":\"ms.remote.control\",\"params\":{"
+             + "\"Cmd\":\"" + (left ? "LeftClick" : "RightClick")
+             + "\",\"TypeOfRemote\":\"ProcessMouseDevice\"}}";
+    }
+
+    /** Evento touch da TV? (touchEnable/touchDisable) */
+    public static boolean isTouchEvent(String event) {
+        return "ms.remote.touchEnable".equals(event)
+                || "ms.remote.touchDisable".equals(event);
+    }
+
     private static String jsonEscape(String s) {
         return (s == null ? "" : s).replace("\\", "\\\\")
                 .replace("\"", "\\\"");

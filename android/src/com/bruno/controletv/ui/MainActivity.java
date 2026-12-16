@@ -36,6 +36,7 @@ import com.bruno.controletv.domain.Format;
 import com.bruno.controletv.domain.Cinema;
 import com.bruno.controletv.domain.DeviceContext;
 import com.bruno.controletv.domain.DeviceHome;
+import com.bruno.controletv.domain.ContextUi;
 import com.bruno.controletv.domain.DeviceList;
 import com.bruno.controletv.domain.LaunchQueue;
 import com.bruno.controletv.domain.ReconnectPolicy;
@@ -260,6 +261,11 @@ public class MainActivity extends Activity {
     private int lastManageStatusColor = MUT;
     private boolean holdingOk;
     private volatile boolean imeOpen; // teclado da TV (imeStart/imeEnd)
+    // v3.11.0 mouse: acumulador/throttle/resumo de diagnóstico
+    private double mouseAccX, mouseAccY;
+    private long mouseLastSentMs;
+    private int mouseMovesSent;
+    private volatile boolean tvTouchEnabled;
 
     // Estado da tela de apps (v1.2)
     private List<TvApps.TvApp> tvApps = new ArrayList<>();
@@ -1345,10 +1351,13 @@ public class MainActivity extends Activity {
      * Configurações (avançado atrás do interruptor).
      */
     private View bottomNav(String section) {
+        // v3.11.0: Início = controle remoto essencial;
+        // Catálogo = assistir; Touch = touchpad/progresso;
+        // Configurações = ajustes/perfil/aparelhos.
         String[][] items = {
                 {"inicio", "⌂\nInício"},
-                {"assistir", "▶\nAssistir"},
-                {"controle", "◉\nControle"},
+                {"catalogo", "🎬\nCatálogo"},
+                {"controle", "◉\nTouch"},
                 {"configuracoes", "⚙\nConfigurações"},
         };
         LinearLayout nav = new LinearLayout(this);
@@ -1379,6 +1388,9 @@ public class MainActivity extends Activity {
                     dp(LayoutGrid.SPACE_XS),
                     dp(LayoutGrid.SPACE_XS));
             final String target = item[0];
+            b.setContentDescription("Aba "
+                    + item[1].replace("\n", " "));
+            b.setMinHeight(dp(56));
             b.setOnClickListener(v -> {
                 try { goSection(target); }
                 catch (Throwable e) {
@@ -1432,14 +1444,14 @@ public class MainActivity extends Activity {
                 scrollState.horizontalsFor(screenKey);
         currentSection = section;
         onHomeScreen = "inicio".equals(section);
-        if (!onHomeScreen) {
+        if (!onHomeScreen && !"catalogo".equals(section)) {
             // v3.7.0: sair do Início para a busca (a descoberta
             // mDNS das Configurações, se ela acabou de começar,
             // é preservada pelo dono registrado).
             cancelHomeDeviceSearch("saiu do Início");
         }
         if (!"controle".equals(section)) onCastScreen = false;
-        if (!"assistir".equals(section)) onAssistirScreen = false;
+        if (!"catalogo".equals(section)) onAssistirScreen = false;
         if (!"configuracoes".equals(section)) onSettingsScreen = false;
         LinearLayout shell = new LinearLayout(this);
         shell.setOrientation(LinearLayout.VERTICAL);
@@ -1729,12 +1741,8 @@ public class MainActivity extends Activity {
                     showHomeScreen();
                 }
                 break;
-            case "apps":
-                // Legado (voz/atalhos antigos): grade no Início.
-                showHomeScreen();
-                break;
-            case "assistir":
-                showAssistirScreen();
+            case "catalogo":
+                showCatalogScreen();
                 break;
             case "configuracoes":
             default:
@@ -1947,6 +1955,149 @@ public class MainActivity extends Activity {
         setScreen(scrollOf(root), "inicio", "inicio:gostos");
     }
 
+    /** Contexto estrito atual (v3.11.0). */
+    private ContextUi.Context uiContext() {
+        return ContextUi.of(castSelected, tvIp != null,
+                castIp != null);
+    }
+
+    private String selectedTvName() {
+        DeviceList.Entry e = DeviceList.byId(deviceRegistry,
+                selectedDeviceId);
+        if (e != null && e.isTv()) return e.displayName();
+        return tvModel != null ? tvModel : "TV Samsung";
+    }
+
+    /** Aparelho selecionado discreto no topo; toque troca. */
+    private View deviceChip() {
+        Button chip = button(ContextUi.deviceLabel(uiContext(),
+                selectedTvName(), castName), BTN);
+        chip.setContentDescription("Aparelho selecionado: "
+                + chip.getText() + ". Toque para trocar.");
+        chip.setMinHeight(dp(48));
+        LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(LayoutGrid.SPACE_SM);
+        chip.setLayoutParams(lp);
+        chip.setOnClickListener(v -> showDeviceSelector());
+        return chip;
+    }
+
+    /** Seletor de aparelho (lista completa em Configurações). */
+    private void showDeviceSelector() {
+        java.util.List<DeviceList.Entry> list =
+                homeDeviceList();
+        if (list.isEmpty()) {
+            toast("Nenhum aparelho encontrado ainda — "
+                    + "buscando na rede…");
+            startHomeDeviceSearch(
+                    AutoDiscovery.Trigger.MANUAL);
+            return;
+        }
+        String[] labels = new String[list.size() + 1];
+        for (int i = 0; i < list.size(); i++) {
+            DeviceList.Entry e = list.get(i);
+            labels[i] = (e.selected ? "✓ " : "")
+                    + DeviceList.kindLabel(e.kind) + " "
+                    + e.displayName()
+                    + (e.availability
+                            == DeviceList.Availability
+                                    .UNAVAILABLE
+                            ? " (não respondeu)" : "");
+        }
+        labels[list.size()] = "🔍 Buscar aparelhos de novo";
+        new AlertDialog.Builder(this)
+                .setTitle("Assistir em qual aparelho?")
+                .setItems(labels, (d, which) -> {
+                    if (which == list.size()) {
+                        startHomeDeviceSearch(
+                                AutoDiscovery.Trigger.MANUAL);
+                    } else {
+                        onHomeDeviceTapped(list.get(which));
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    /**
+     * Controle remoto essencial da aba Início (v3.11.0): só o
+     * necessário, pelo contexto estrito — Samsung: power,
+     * volume, canal, D-pad/OK, voltar/home, play/pausa;
+     * Chromecast: play/pausa/parar, volume, mudo. Catálogo e
+     * listas moram na aba Catálogo; touchpad/progresso, na
+     * aba Touch. Mic é o botão flutuante de sempre.
+     */
+    private LinearLayout essentialRemoteCard() {
+        LinearLayout card = card();
+        ContextUi.Context ctx = uiContext();
+        if (ContextUi.showSamsungRemote(ctx)) {
+            card.addView(sectionLabel("Controle remoto — TV"));
+            card.addView(buttonGrid(3,
+                    keyBtn("⏻ Power", "KEY_POWER", POWER_BG),
+                    keyBtn("⌂ Home", "KEY_HOME", BTN),
+                    keyBtn("← Voltar", "KEY_RETURN", BTN),
+                    keyBtn("Vol −", "KEY_VOLDOWN", BTN),
+                    keyBtn("🔇 Mudo", "KEY_MUTE", BTN),
+                    keyBtn("Vol +", "KEY_VOLUP", BTN),
+                    keyBtn("Canal −", "KEY_CHDOWN", BTN),
+                    keyBtn("⏯ Play/Pausa", "KEY_PLAY", ACC),
+                    keyBtn("Canal +", "KEY_CHUP", BTN)));
+            Button up = keyBtn("▲", "KEY_UP", BTN);
+            Button left = keyBtn("◀", "KEY_LEFT", BTN);
+            Button ok = keyBtn("OK", "KEY_ENTER", ACC);
+            Button right = keyBtn("▶", "KEY_RIGHT", BTN);
+            Button down = keyBtn("▼", "KEY_DOWN", BTN);
+            for (Button b : new Button[]{up, left, ok, right,
+                    down}) {
+                b.setTextSize(18);
+                b.setMinHeight(dp(64));
+                b.setMinimumHeight(dp(64));
+            }
+            card.addView(buttonRow(spacer(), up, spacer()));
+            card.addView(buttonRow(left, ok, right));
+            card.addView(buttonRow(spacer(), down, spacer()));
+        } else if (ContextUi.showCastRemote(ctx)) {
+            card.addView(sectionLabel(
+                    "Controle remoto — Chromecast"));
+            StatusSink sink = this::setHomeStatus;
+            card.addView(buttonGrid(3,
+                    navBtn("▶ Continuar", () -> castAction(
+                            "Continuando no Chromecast", sink,
+                            c -> c.play())),
+                    navBtn("⏸ Pausar", () -> castAction(
+                            "Chromecast pausado", sink,
+                            c -> c.pause())),
+                    navBtn("⏹ Parar", () -> castAction(
+                            "Chromecast parado", sink,
+                            c -> c.stopApp())),
+                    navBtn("Vol −", () -> castVolumeStep(-1,
+                            sink)),
+                    navBtn("🔇 Mudo", () -> castAction(
+                            "Mudo do Chromecast", sink, c -> {
+                                CastProtocol.ReceiverStatus st =
+                                        c.receiverStatus();
+                                return c.setMuted(st == null
+                                        || !st.muted);
+                            })),
+                    navBtn("Vol +", () -> castVolumeStep(1,
+                            sink))));
+            card.addView(text("Progresso, fila e propagandas "
+                    + "ficam na aba Touch; filmes e vídeos, no "
+                    + "Catálogo.", 13, MUT, false));
+        } else {
+            card.addView(sectionLabel("Controle remoto"));
+            card.addView(text("Procure os aparelhos no Wi-Fi "
+                    + "acima e toque num deles para começar. "
+                    + "Depois, esta tela vira o controle remoto "
+                    + "dele — simples, só o essencial.", 14,
+                    TXT, false));
+        }
+        return card;
+    }
+
     private void showHomeScreen() {
         showHomeScreen(true);
     }
@@ -1978,7 +2129,9 @@ public class MainActivity extends Activity {
         }
         LinearLayout root = column();
         root.addView(screenHeader(UserName.greeting(userName),
-                "Toque no microfone e fale, ou navegue aqui."));
+                "Controle remoto essencial. Catálogo e listas "
+                        + "ficam na aba Catálogo."));
+        root.addView(deviceChip());
         LinearLayout statusCard = card();
         homeStatusView = text(lastHomeStatus.isEmpty()
                         ? "Identificando seus aparelhos na rede…"
@@ -2032,17 +2185,14 @@ public class MainActivity extends Activity {
             crashCard.addView(diagButton());
             root.addView(crashCard);
         }
-        homeHubView = new LinearLayout(this);
-        homeHubView.setOrientation(LinearLayout.VERTICAL);
-        root.addView(homeHubView);
+        // v3.11.0: Início sem catálogo/listas — só o
+        // essencial do contexto selecionado.
+        root.addView(essentialRemoteCard());
         homeRenderKey = null;
         renderHomeHero(true);
-        buildHomeHub(homeDecision());
         ScrollView homeScroll = scrollOf(root);
         homeScrollView = homeScroll;
         setScreen(homeScroll, "inicio", "inicio");
-        renderYtResults();
-        renderHistory();
         if (probe) maybeStartHomeSearchOnEnter();
         scheduleHomeLiveCheck();
     }
@@ -2646,6 +2796,16 @@ public class MainActivity extends Activity {
      */
     private void renderHomeHero(boolean force) {
         if (homeHeroView == null || !onHomeScreen) return;
+        // v3.11.0: com aparelho selecionado respondendo, a
+        // lista completa sai do Início (chip no topo troca;
+        // lista completa em Configurações/seletor).
+        DeviceList.Entry selected = DeviceList.byId(
+                deviceRegistry, selectedDeviceId);
+        if (selected != null && !homeSearchActive
+                && homeAvailableIds.contains(selected.id)) {
+            homeHeroView.removeAllViews();
+            return;
+        }
         java.util.List<DeviceList.Entry> list = homeDeviceList();
         String key = DeviceList.renderKey(list,
                 homeSearchActive || homeSearching)
@@ -2900,7 +3060,12 @@ public class MainActivity extends Activity {
                     + entry.displayName() + ".", OK);
             homeRenderKey = null;
             renderHomeHero(true);
-            buildHomeHub(homeDecision());
+            if ("catalogo".equals(currentSection)) {
+                buildHomeHub(homeDecision());
+            } else if ("inicio".equals(currentSection)) {
+                // Trocar aparelho troca a interface inteira.
+                showHomeScreen(false);
+            }
         } catch (Throwable e) {
             Diag.logError("inicio",
                     "selecionar aparelho falhou", e);
@@ -2913,10 +3078,14 @@ public class MainActivity extends Activity {
      * permitir; senão, só a sonda leve dos salvos (como antes).
      */
     private void maybeStartHomeSearchOnEnter() {
-        if (destroyed || !onHomeScreen || homeSearchActive) return;
+        if (destroyed || homeSearchActive
+                || (!onHomeScreen
+                        && !"catalogo".equals(currentSection))) {
+            return;
+        }
         if (AutoDiscovery.shouldSearch(
                 AutoDiscovery.Trigger.AUTO_ENTER, autoSearchHome,
-                onHomeScreen, appForeground, homeSearchActive,
+                true, appForeground, homeSearchActive,
                 lastHomeSearchStartMs,
                 System.currentTimeMillis())) {
             startHomeDeviceSearch(
@@ -2943,7 +3112,8 @@ public class MainActivity extends Activity {
             AutoDiscovery.Trigger trigger) {
         long now = System.currentTimeMillis();
         if (!AutoDiscovery.shouldSearch(trigger, autoSearchHome,
-                onHomeScreen, appForeground, homeSearchActive,
+                onHomeScreen || "catalogo".equals(currentSection),
+                appForeground, homeSearchActive,
                 lastHomeSearchStartMs, now)) {
             Diag.log("busca", "busca " + trigger
                     + " não começou (automático="
@@ -3215,7 +3385,12 @@ public class MainActivity extends Activity {
             applyHomeDecision();
             homeRenderKey = null;
             renderHomeHero(true);
-            buildHomeHub(homeDecision());
+            if ("catalogo".equals(currentSection)) {
+                buildHomeHub(homeDecision());
+            } else if ("inicio".equals(currentSection)) {
+                // Trocar aparelho troca a interface inteira.
+                showHomeScreen(false);
+            }
         }
         return true;
     }
@@ -3519,7 +3694,12 @@ public class MainActivity extends Activity {
             applyHomeDecision();
             homeRenderKey = null;
             renderHomeHero(true);
-            buildHomeHub(homeDecision());
+            if ("catalogo".equals(currentSection)) {
+                buildHomeHub(homeDecision());
+            } else if ("inicio".equals(currentSection)) {
+                // Trocar aparelho troca a interface inteira.
+                showHomeScreen(false);
+            }
         } else {
             renderHomeHero(false);
         }
@@ -3576,7 +3756,8 @@ public class MainActivity extends Activity {
      * favoritos/já assistidos/minhas buscas), só no Assistir.
      */
     private void buildHomeHub(DeviceHome.Decision decision) {
-        if (homeHubView == null) return;
+        if (homeHubView == null
+                || !"catalogo".equals(currentSection)) return;
         // Sonda assíncrona redesenha o hub: fileiras do
         // catálogo ficam onde o Bruno deixou (v3.2.1).
         List<Integer> rowXs = horizontalXs(homeHubView);
@@ -3591,10 +3772,7 @@ public class MainActivity extends Activity {
         java.util.List<DeviceHome.HomeSection> sections =
                 DeviceHome.visibleSections(decision,
                         castPlaying || tvPlaying, false);
-        if (!sections.contains(DeviceHome.HomeSection.APPS)) {
-            return;
-        }
-        StatusSink sink = this::setHomeStatus;
+        StatusSink sink = this::setAssistirStatus;
         if (sections.contains(
                 DeviceHome.HomeSection.NOW_PLAYING)) {
             homeHubView.addView(nowPlayingSummaryCard(
@@ -3622,7 +3800,8 @@ public class MainActivity extends Activity {
             }
             if (show || svc.isYouTube()) apps.add(svc);
         }
-        if (!apps.isEmpty()) {
+        if (!apps.isEmpty() && sections.contains(
+                DeviceHome.HomeSection.APPS)) {
             LinearLayout quick = card();
             quick.addView(sectionLabel(
                     DeviceHome.samsungSelected(decision)
@@ -3631,16 +3810,17 @@ public class MainActivity extends Activity {
             quick.addView(serviceGrid(apps, sink));
             homeHubView.addView(quick);
         }
+        // v3.11.0 Catálogo: busca, Samsung TV Plus bem
+        // visível (sempre, c/ TV salva), YouTube, catálogo
+        // (recentes/mais assistidos/novidades/para você).
+        // Listas guardadas vêm logo abaixo, na mesma aba.
         homeHubView.addView(contentSearchCard(sink));
-        homeHubView.addView(youtubeCard(sink));
-        if (DeviceHome.samsungSelected(decision)) {
+        if (ContextUi.showTvPlusSection(uiContext(),
+                tvIp != null)) {
             homeHubView.addView(tvPlusCard(sink));
         }
+        homeHubView.addView(youtubeCard(sink));
         homeHubView.addView(catalogCard(sink));
-        homeHubView.addView(navBtn(
-                "📋 Minhas listas no Assistir (continuar, fila,"
-                        + " favoritos)",
-                this::showAssistirScreen));
         renderYtResults();
         restoreHorizontals(homeHubView, rowXs);
     }
@@ -3654,7 +3834,37 @@ public class MainActivity extends Activity {
     private LinearLayout tvPlusCard(StatusSink sink) {
         LinearLayout card = card();
         card.addView(sectionLabel("📺 Samsung TV Plus"
-                + " — canais gratuitos"));
+                + " — programação e canais gratuitos"));
+        if (ContextUi.showTvPlusShortcut(uiContext(),
+                tvIp != null)) {
+            // v3.11.0: não some com Chromecast selecionado —
+            // atalho claro que troca o contexto p/ a TV.
+            card.addView(text("O Samsung TV Plus é da TV "
+                    + "Samsung (não do Chromecast). Toque "
+                    + "abaixo para trocar para a TV e ver os "
+                    + "canais e a programação lá.", 14, TXT,
+                    false));
+            card.addView(navBtn("📺 Abrir Samsung TV Plus "
+                    + "na TV Samsung", () -> {
+                        setCastSelected(false);
+                        DeviceList.Entry tv =
+                                DeviceList.firstOfKind(
+                                        deviceRegistry,
+                                        DeviceList.Kind.SAMSUNG);
+                        if (tv != null) {
+                            selectDevice(tv.id, true);
+                        }
+                        showCatalogScreen();
+                    }));
+            return card;
+        }
+        card.addView(text("Lista de canais do Samsung TV "
+                + "Plus. Toque num canal para abrir e "
+                + "sintonizar na TV — a programação "
+                + "(agora/a seguir) aparece na própria TV, "
+                + "no guia do TV Plus; não há grade pública "
+                + "estável p/ mostrar aqui sem inventar.",
+                13, MUT, false));
         card.addView(text(TvPlus.LIMITS_TEXT, 13, MUT,
                 false));
         EditText search = new EditText(this);
@@ -4124,39 +4334,154 @@ public class MainActivity extends Activity {
      */
     private LinearLayout touchpadCard() {
         LinearLayout card = card();
-        card.addView(sectionLabel("Touchpad"));
+        card.addView(sectionLabel("Touchpad / Mouse da TV"));
         TouchpadGestures.Sensitivity sensitivity =
                 TouchpadGestures.Sensitivity.parse(
                         prefs.getString(
                                 TouchpadGestures
                                         .KEY_SENSITIVITY, null));
-        card.addView(text("Deslize para navegar (setas),"
-                + " toque para OK, dois dedos para voltar,"
-                + " pressione e segure para opções."
-                + " Sensibilidade: " + sensitivity.label()
-                + " (muda em Configurações avançadas).",
+        TouchpadGestures.Mode mode = TouchpadGestures.Mode
+                .parse(prefs.getString(
+                        TouchpadGestures.KEY_MODE, null));
+        card.addView(text(mode == TouchpadGestures.Mode.MOUSE
+                ? "Modo Mouse: deslize para mover o ponteiro "
+                        + "na TV, toque para clicar, dois dedos "
+                        + "para clique direito, segure para "
+                        + "opções. Se o ponteiro não aparecer "
+                        + "nesta TV/app, troque para Setas — "
+                        + "alguns aplicativos da TV só aceitam "
+                        + "setas."
+                : "Modo Setas: deslize para navegar (setas), "
+                        + "toque para OK, dois dedos para "
+                        + "voltar, segure para opções.",
                 13, MUT, false));
+        card.addView(buttonRow(
+                navBtn(mode == TouchpadGestures.Mode.MOUSE
+                                ? "🖱 Mouse: ligado"
+                                : "🖱 Mouse",
+                        () -> {
+                            prefs.edit().putString(
+                                    TouchpadGestures.KEY_MODE,
+                                    TouchpadGestures.Mode.MOUSE
+                                            .name()).apply();
+                            Diag.log("mouse",
+                                    "modo mouse ligado");
+                            showRemoteScreen();
+                        }),
+                navBtn(mode == TouchpadGestures.Mode.ARROWS
+                                ? "⬆ Setas: ligado"
+                                : "⬆ Setas",
+                        () -> {
+                            prefs.edit().putString(
+                                    TouchpadGestures.KEY_MODE,
+                                    TouchpadGestures.Mode.ARROWS
+                                            .name()).apply();
+                            Diag.log("mouse",
+                                    "modo setas ligado");
+                            showRemoteScreen();
+                        })));
         TouchpadView pad = new TouchpadView(this,
-                dp(sensitivity.stepDp), key -> {
-                    vibrate();
-                    Diag.log("touchpad", "tecla " + key);
-                    sendKey(key);
+                dp(sensitivity.stepDp),
+                new TouchpadView.Listener() {
+                    @Override public void onTouchpadKey(
+                            String key) {
+                        vibrate();
+                        Diag.log("touchpad", "tecla " + key);
+                        sendKey(key);
+                    }
+                    @Override public void onMouseDelta(
+                            float dx, float dy) {
+                        sendMouseDelta(dx, dy, sensitivity);
+                    }
+                    @Override public void onMouseClick(
+                            boolean left) {
+                        sendMouseClick(left);
+                    }
                 });
+        pad.setMode(mode);
         LinearLayout.LayoutParams padLp =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
-                        dp(220));
+                        dp(240));
         padLp.topMargin = dp(LayoutGrid.SPACE_SM);
         pad.setLayoutParams(padLp);
         card.addView(pad);
-        card.addView(buttonRow(
-                navBtn("← Voltar", () -> sendKey(
-                        TouchpadGestures.KEY_RETURN)),
-                navBtn("OK", () -> sendKey(
-                        TouchpadGestures.KEY_ENTER)),
-                navBtn("Opções", () -> sendKey(
-                        TouchpadGestures.KEY_TOOLS))));
+        if (mode == TouchpadGestures.Mode.MOUSE) {
+            card.addView(buttonRow(
+                    navBtn("🖱 Clique", () ->
+                            sendMouseClick(true)),
+                    navBtn("Clique direito", () ->
+                            sendMouseClick(false)),
+                    navBtn("Opções", () -> sendKey(
+                            TouchpadGestures.KEY_TOOLS))));
+        } else {
+            card.addView(buttonRow(
+                    navBtn("← Voltar", () -> sendKey(
+                            TouchpadGestures.KEY_RETURN)),
+                    navBtn("OK", () -> sendKey(
+                            TouchpadGestures.KEY_ENTER)),
+                    navBtn("Opções", () -> sendKey(
+                            TouchpadGestures.KEY_TOOLS))));
+        }
         return card;
+    }
+
+    /**
+     * Mouse (v3.11.0): acumula o delta do dedo, escala/limita
+     * (TouchpadGestures.mouseDelta) e manda Move pelo canal
+     * ProcessMouseDevice com throttle. Diagnóstico resumido:
+     * 1ª linha + contagem a cada 50 movimentos, sem dados
+     * sensíveis (só deltas).
+     */
+    private void sendMouseDelta(float dx, float dy,
+            TouchpadGestures.Sensitivity sensitivity) {
+        mouseAccX += dx;
+        mouseAccY += dy;
+        long now = System.currentTimeMillis();
+        if (!TouchpadGestures.mouseMoveDue(mouseLastSentMs,
+                now)) {
+            return;
+        }
+        int[] delta = TouchpadGestures.mouseDelta(mouseAccX,
+                mouseAccY, sensitivity);
+        if (delta[0] == 0 && delta[1] == 0) return;
+        mouseAccX = 0;
+        mouseAccY = 0;
+        mouseLastSentMs = now;
+        WsClient client = ws;
+        boolean sent = client != null && client.isOpen()
+                && wsPaired && client.sendText(
+                        SamsungProtocol.mouseMoveMessage(
+                                delta[0], delta[1], now));
+        mouseMovesSent++;
+        if (mouseMovesSent == 1 || mouseMovesSent % 50 == 0) {
+            Diag.log("mouse", "Move dx=" + delta[0] + " dy="
+                    + delta[1] + " enviado=" + sent
+                    + " (total " + mouseMovesSent
+                    + ", touch da TV="
+                    + (tvTouchEnabled ? "habilitado"
+                            : "não anunciado") + ")");
+        }
+        if (!sent && mouseMovesSent == 1) {
+            setStatus("Mouse: não estou conectado à TV — "
+                    + "toque em Reconectar ou use o modo "
+                    + "Setas.", BAD);
+        }
+    }
+
+    private void sendMouseClick(boolean left) {
+        vibrate();
+        WsClient client = ws;
+        boolean sent = client != null && client.isOpen()
+                && wsPaired && client.sendText(
+                        SamsungProtocol.mouseClickMessage(left));
+        Diag.log("mouse", (left ? "LeftClick" : "RightClick")
+                + " enviado=" + sent);
+        setStatus(sent
+                ? (left ? "Clique do mouse enviado ✓"
+                        : "Clique direito enviado ✓")
+                : "Mouse: não estou conectado à TV.", 
+                sent ? OK : BAD);
     }
 
     private LinearLayout tvNowPlayingCard() {
@@ -5540,13 +5865,16 @@ public class MainActivity extends Activity {
                 + (uninstallAppName != null ? ": " + uninstallAppName : ""),
                 13, MUT, true));
         TextView unInfo = text("A Samsung não deixa desinstalar por comando de fora; "
-                + "é pelo menu da própria TV — mas dá pra fazer tudo daqui:\n"
-                + "1. Abra a tela Apps na TV (tentativas no cartão acima).\n"
-                + "2. Use as setas do cartão Teclas da TV (topo) pra ir até o app que você "
-                + "baixou (não aperte OK ainda).\n"
-                + "3. Toque em Segurar OK — deve abrir um menu sobre o app.\n"
-                + "4. Com as setas, escolha Excluir e confirme com OK. "
-                + "Se a TV pedir confirmação de novo, confirme.\n\n"
+                + "é pela própria TV — caminho confirmado na BU8000:\n"
+                + "1. Na TV: Configurações → Suporte (ou Geral) → "
+                + "Gerenciamento de dispositivo → Gerenciar "
+                + "armazenamento (nomes variam por modelo).\n"
+                + "2. Na lista, vá até o app baixado com as setas/mouse "
+                + "daqui e aperte OK.\n"
+                + "3. Escolha Excluir/Desinstalar e confirme.\n"
+                + "Alternativa: tela Apps, segurar OK sobre o app → "
+                + "Excluir. Depois, em Organizar minha TV, eu confiro "
+                + "por sondagem se o app sumiu.\n\n"
                 + "⚠️ Importante: os 4 apps que você tem hoje (Netflix, "
                 + "YouTube, HBO Max e Prime Video) provavelmente já vieram "
                 + "na TV. App que já veio de fábrica NÃO mostra a opção "
@@ -7441,7 +7769,7 @@ public class MainActivity extends Activity {
                             && ("inicio".equals(currentSection)
                                     || ("controle".equals(currentSection)
                                             && onCastScreen)
-                                    || ("assistir".equals(currentSection)
+                                    || ("catalogo".equals(currentSection)
                                             && castSelected));
                     // Propaganda automática vigia mesmo fora da
                     // barra (silenciar/pular não pode depender da
@@ -12715,8 +13043,21 @@ public class MainActivity extends Activity {
      * assistidos e minhas buscas. Busca/resultados/catálogo
      * moram no Início; barra/controles, só no Controle.
      */
+    /** Compat: voz/atalhos antigos caem no Catálogo. */
     private void showAssistirScreen() {
-        currentRenderer = this::showAssistirScreen;
+        showCatalogScreen();
+    }
+
+    /**
+     * Aba Catálogo (v3.11.0): busca, Samsung TV Plus bem
+     * visível, YouTube, catálogo (recentes/mais assistidos/
+     * novidades/para você), aplicativos do contexto e listas
+     * guardadas (continuar/fila/favoritos/já assistidos/
+     * histórico) — tudo organizado, sem duplicar, abrindo no
+     * aparelho selecionado (discreto no topo).
+     */
+    private void showCatalogScreen() {
+        currentRenderer = this::showCatalogScreen;
         onAssistirScreen = true;
         onRemoteScreen = false;
         onAppsScreen = false;
@@ -12724,32 +13065,36 @@ public class MainActivity extends Activity {
         onDiagScreen = false;
         onRemindersScreen = false;
         LinearLayout root = column();
-        root.addView(screenHeader("Assistir",
-                "Suas listas guardadas: continuar, fila, "
-                        + "favoritos, já assistidos e minhas "
-                        + "buscas. Buscar e catálogo ficam no "
-                        + "Início; controles, no Controle."));
+        root.addView(screenHeader("Catálogo",
+                "Filmes, vídeos, canais e suas listas — abre "
+                        + "no aparelho selecionado."));
+        root.addView(deviceChip());
         LinearLayout statusCard = card();
         assistirStatusView = text(lastAssistirStatus.isEmpty()
-                        ? "Toque num vídeo da lista para tocar no "
+                        ? "Toque num título para abrir no "
                                 + "aparelho selecionado."
                         : lastAssistirStatus, 14,
                 lastAssistirStatusColor, false);
         statusCard.addView(assistirStatusView);
         root.addView(statusCard);
+        homeHubView = new LinearLayout(this);
+        homeHubView.setOrientation(LinearLayout.VERTICAL);
+        root.addView(homeHubView);
         root.addView(continueCard(this::setAssistirStatus));
         root.addView(queueCard(this::setAssistirStatus));
         root.addView(favoritesCard(this::setAssistirStatus));
         root.addView(watchedCard(this::setAssistirStatus));
         root.addView(historyCard());
-        root.addView(navBtn("🎬 Ver catálogo e novidades no Início",
-                this::showHomeScreen));
         ScrollView scroll = scrollOf(root);
         assistirScrollView = scroll;
-        if (ytScrollPending) scrollState.markExplicit("assistir");
-        setScreen(scroll, "assistir", "assistir");
+        if (ytScrollPending) {
+            scrollState.markExplicit("catalogo");
+        }
+        setScreen(scroll, "catalogo", "catalogo");
+        buildHomeHub(homeDecision());
         renderHistory();
         renderQueue();
+        maybeStartHomeSearchOnEnter();
     }
 
     /** Rola o Assistir até um cartão (atalhos de seção, v2.6). */
@@ -12783,6 +13128,7 @@ public class MainActivity extends Activity {
                 advancedSettings
                         ? "Modo avançado ligado."
                         : "Só o necessário. O resto fica no avançado."));
+        root.addView(deviceChip());
         root.addView(devicesNetworkCard());
         if (Settings.showScanner(advancedSettings,
                 tvIp != null || castIp != null)) {
@@ -12811,7 +13157,10 @@ public class MainActivity extends Activity {
         remBtn.setLayoutParams(remLp);
         reminders.addView(remBtn);
         root.addView(reminders);
-        root.addView(adCard((msg, color) -> toast(msg), true));
+        if (ContextUi.showAdSettings(uiContext())) {
+            root.addView(adCard((msg, color) -> toast(msg),
+                    true));
+        }
         root.addView(updateCard());
         LinearLayout about = card();
         about.addView(sectionLabel("Sobre e versões"));
@@ -12916,7 +13265,9 @@ public class MainActivity extends Activity {
             showSettingsScreen();
         });
         touchpadCard.addView(sensitivityBtn);
-        root.addView(touchpadCard);
+        if (ContextUi.showTouchpadSettings(uiContext())) {
+            root.addView(touchpadCard);
+        }
         // Apps da TV.
         LinearLayout tvAppsCard = card();
         tvAppsCard.addView(sectionLabel("Aplicativos da TV"));
@@ -12944,7 +13295,9 @@ public class MainActivity extends Activity {
                     + "para verificar na tela de gerenciar apps.",
                     13, WARN, false));
         }
-        root.addView(tvAppsCard);
+        if (ContextUi.showOrganizeTv(uiContext())) {
+            root.addView(tvAppsCard);
+        }
         // v3.9.0: buscar filme/série mora no Início
         // (navegar/assistir); aqui fica só a chave TMDB.
         root.addView(tmdbCard());
@@ -14638,6 +14991,17 @@ public class MainActivity extends Activity {
                 try {
                     String event = SamsungProtocol.channelEvent(text);
                     Diag.log("ws", "evento da TV: " + event);
+                    if (SamsungProtocol.isTouchEvent(event)) {
+                        tvTouchEnabled =
+                                "ms.remote.touchEnable"
+                                        .equals(event);
+                        Diag.log("mouse", "TV emitiu " + event
+                                + " (touch/mouse "
+                                + (tvTouchEnabled
+                                        ? "habilitado"
+                                        : "desabilitado")
+                                + " por ela)");
+                    }
                     if ("ms.remote.imeStart".equals(event)) {
                         imeOpen = true;
                         Diag.log("teclado", "TV abriu o teclado (imeStart)");

@@ -87,7 +87,9 @@ public final class OrganizeTv {
                 + " a opção Excluir pode nem aparecer. O que dá"
                 + " para fazer é tirar o atalho dele da tela"
                 + " inicial da TV (ele continua instalado, só"
-                + " sai da Home) e ocultá-lo aqui no"
+                + " sai da Home), limpar o cache dele no"
+                + " gerenciamento de armazenamento quando a"
+                + " TV oferece, e ocultá-lo aqui no"
                 + " CastControl.";
     }
 
@@ -362,20 +364,21 @@ public final class OrganizeTv {
         String name = item.candidate.name;
         switch (item.action) {
             case UNINSTALL_GUIDED:
-                return "Remover o " + name + " (baixado):\n"
-                        + "1. Toque em \"Abrir Apps na TV\""
-                        + " abaixo (tento as rotas em cascata;"
-                        + " veja o que abre na TV).\n"
-                        + "2. Com as setas aqui do celular, vá"
-                        + " até o " + name + " (não aperte OK"
-                        + " ainda).\n"
-                        + "3. Toque em \"Segurar OK\" — deve"
-                        + " abrir o menu do aplicativo (em"
-                        + " alguns modelos é o botão de Opções"
-                        + " do controle).\n"
-                        + "4. Com as setas escolha Excluir/"
-                        + "Desinstalar e confirme com OK.\n"
-                        + "5. Toque em \"Já confirmei —"
+                return "Excluir o " + name + " (baixado) pelo"
+                        + " gerenciamento de armazenamento —"
+                        + " caminho confirmado na BU8000:\n"
+                        + "1. Na TV: Configurações → Suporte"
+                        + " (ou Geral) → Gerenciamento de"
+                        + " dispositivo → Gerenciar"
+                        + " armazenamento (nomes variam por"
+                        + " modelo). Use as setas/mouse daqui"
+                        + " p/ navegar.\n"
+                        + "2. Na lista de aplicativos, vá até o "
+                        + name + " e aperte OK.\n"
+                        + "3. Escolha Excluir/Desinstalar e"
+                        + " confirme. (Alternativa: tela Apps,"
+                        + " segurar OK sobre o app → Excluir.)\n"
+                        + "4. Toque em \"Já confirmei —"
                         + " verificar\": eu confiro na TV se o"
                         + " " + name + " sumiu de verdade.";
             case REMOVE_SHORTCUT:

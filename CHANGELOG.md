@@ -4,6 +4,36 @@ Registro das versões até a v3.5.1, quando o aplicativo se chamava **Controle T
 
 ---
 
+## v3.11.0 — 4 abas profissionais, contexto estrito, mouse
+
+- **Abas**: Início = controle remoto essencial (sem
+  catálogo/listas); Catálogo = busca, Samsung TV Plus bem
+  visível, YouTube, novidades/para você, aplicativos do
+  contexto e listas guardadas; Touch = touchpad/mouse,
+  tocando agora/progresso, reprodução, propagandas;
+  Configurações = aparelhos/rede, perfil, tema, avançado,
+  organizar/otimizar, atualizações, sobre, diagnóstico.
+  Mapa função→aba em FEATURES.md; nenhuma função some.
+- **Contexto estrito** (`domain/ContextUi`): Samsung só
+  funções da TV; Chromecast só as dele; aparelho discreto
+  no topo de cada aba (toque abre seletor); trocar troca
+  a interface inteira.
+- **Samsung TV Plus achável**: seção sempre visível no
+  Catálogo; com Chromecast selecionado vira atalho claro
+  "abrir na TV Samsung" (antes sumia). Sem fonte pública
+  estável de grade: lista de canais + sintonizar na TV,
+  programação no guia do TV Plus na TV (sem inventar).
+- **Mouse na TV**: evidência do canal
+  ProcessMouseDevice (samsungctl/openHAB) + touchEnable
+  emitido pela BU8000; modo Mouse (Move/LeftClick/
+  RightClick, throttle, diagnóstico resumido) e modo
+  Setas como reserva. Só a TV real prova o ponteiro.
+- **Excluir app**: guia pelo gerenciamento de
+  armazenamento (confirmado na BU8000), lista do que
+  excluir, sondagem depois; pré-instalado só atalho/cache.
+- 541 testes JVM (12 novos). `update.json` v3.11.0 na
+  main; falta a Release manual v3.11.0 com o APK.
+
 ## v3.10.1 — correções do diagnóstico real (BU8000)
 
 - **Spam de reconexão do Chromecast corrigido**: dezenas de

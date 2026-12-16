@@ -7,8 +7,9 @@ import java.util.List;
  * Touchpad do Controle Samsung (v3.10.0): gestos viram
  * teclas direcionais do controle remoto existente
  * (KEY_UP/DOWN/LEFT/RIGHT/ENTER/RETURN/TOOLS via
- * WebSocket) — a TV não tem API de ponteiro/mouse para
- * terceiros, então deslizar navega como as setas, com
+ * WebSocket). v3.11.0: modo Mouse experimental usa o canal
+ * ProcessMouseDevice que a TV anunciou (touchEnable);
+ * modo Setas continua como reserva. Deslizar navega com
  * aceleração e limite de ritmo para não inundar a TV.
  *
  * Lógica pura, testável na JVM: distância acumulada,
@@ -63,6 +64,49 @@ public final class TouchpadGestures {
             }
             return NORMAL;
         }
+    }
+
+    /** Modo do touchpad (v3.11.0): mouse ou setas. */
+    public enum Mode {
+        MOUSE, ARROWS;
+        public static Mode parse(String stored) {
+            return "ARROWS".equalsIgnoreCase(
+                    stored == null ? "" : stored.trim())
+                    ? ARROWS : MOUSE;
+        }
+        public String label() {
+            return this == MOUSE ? "Mouse" : "Setas";
+        }
+    }
+    public static final String KEY_MODE = "touchpad_mode";
+
+    /** Teto de deslocamento por evento de mouse (px da TV). */
+    public static final int MOUSE_MAX_DELTA = 240;
+    /** Intervalo mínimo entre Move enviados (não inundar). */
+    public static final long MOUSE_MIN_INTERVAL_MS = 40;
+
+    /**
+     * Delta do dedo (px do celular) -> delta do ponteiro:
+     * escala pela sensibilidade, arredonda e limita. Delta
+     * pequeno demais volta {0,0} (quem chama acumula).
+     */
+    public static int[] mouseDelta(double dxPx, double dyPx,
+                                   Sensitivity sensitivity) {
+        double scale = sensitivity == Sensitivity.HIGH ? 2.2
+                : sensitivity == Sensitivity.LOW ? 1.0 : 1.6;
+        int dx = clampDelta((int) Math.round(dxPx * scale));
+        int dy = clampDelta((int) Math.round(dyPx * scale));
+        return new int[]{dx, dy};
+    }
+
+    private static int clampDelta(int v) {
+        return Math.max(-MOUSE_MAX_DELTA,
+                Math.min(MOUSE_MAX_DELTA, v));
+    }
+
+    public static boolean mouseMoveDue(long lastSentMs,
+                                       long nowMs) {
+        return nowMs - lastSentMs >= MOUSE_MIN_INTERVAL_MS;
     }
 
     public static final String KEY_SENSITIVITY =

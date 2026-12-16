@@ -1,8 +1,8 @@
 {
-  "versionCode": 32,
-  "versionName": "3.10.1",
-  "apkUrl": "https://github.com/bruno-0liveira/controle-tv/releases/download/v3.10.1/controle-tv-bruno.apk",
-  "sha256": "77390dc993f018a13a9a67585d575eb2f859058549bcc05f7b2a6500b8de93aa",
-  "sizeBytes": 369222,
-  "notes": "Correções do diagnóstico real: Chromecast inalcançável sem tentativas a cada 2s (espera crescente e para sozinho; aparelho não selecionado não reconecta em loop), abrir/buscar em fila (segundo pedido executa em ordem, com aviso), nome do serviço nunca vira busca e ID/link do YouTube vai para o YouTube, fechar app confere de novo sem resposta e relata fechado/ainda aberto/não confirmado. Instala por cima, sem perder dados."
+  "versionCode": 33,
+  "versionName": "3.11.0",
+  "apkUrl": "https://github.com/bruno-0liveira/controle-tv/releases/download/v3.11.0/controle-tv-bruno.apk",
+  "sha256": "4252df53bccb882c63728c21a4d54bd5a3ea5ae218155eef1478fda913863327",
+  "sizeBytes": 373318,
+  "notes": "Nova organização em 4 abas: Início virou controle remoto essencial, Catálogo com Samsung TV Plus bem visível, Touch com touchpad/mouse e progresso, Configurações com aparelhos e perfil. Interface por contexto: TV selecionada só mostra funções da TV, Chromecast só as dele. Modo Mouse no touchpad para mover o ponteiro na TV (modo Setas continua). Instala por cima, sem perder dados."
 }

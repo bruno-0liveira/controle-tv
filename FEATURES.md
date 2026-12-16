@@ -1,4 +1,4 @@
-# Funcionalidades — onde fica e como foi verificada (v3.10.1 — CastControl)
+# Funcionalidades — onde fica e como foi verificada (v3.11.0 — CastControl)
 
 Auditoria da v3.2.0; **desduplicação da v3.9.0** (pedido do
 Bruno: "muitas funções duplicadas, tanto no controle quanto
@@ -9,8 +9,21 @@ aparelho selecionado; **Assistir** = listas guardadas;
 **Configurações** = ajustes/rede/perfil. Atalho só de
 navegação (um botão), nunca o cartão inteiro duplicado.
 Verificação: **JVM** = teste automatizado em
-`android/tests/TestMain.java` (529 testes); **manual** = só
+`android/tests/TestMain.java` (541 testes); **manual** = só
 confirma no aparelho do Bruno (TV/Chromecast reais).
+
+## Mapa função → aba (v3.11.0, contexto estrito)
+
+| Aba | Conteúdo | Contexto |
+|---|---|---|
+| **Início** | Controle remoto essencial: power, volume, canal, D-pad/OK, voltar/home, play/pausa (Samsung) ou play/pausa/parar/volume/mudo (Chromecast); aparelho discreto no topo (toque troca); mic flutuante | só o selecionado |
+| **Catálogo** | Busca filme/série, **Samsung TV Plus** (canais/busca/favoritos; no Chromecast, atalho "abrir na TV Samsung"), YouTube, catálogo/novidades/para você, aplicativos do contexto, continuar/fila/favoritos/já assistidos/histórico | abre no selecionado; TV Plus só canais no Samsung |
+| **Touch** | Touchpad **Mouse/Setas**, tocando agora (TV) ou progresso/propagandas (Chromecast), reprodução completa, cinema/sleep, apps/fechar (TV) | só o selecionado |
+| **Configurações** | Aparelhos e rede (lista/busca/pareamento), perfil, tema, lembretes, organizar/otimizar TV (só Samsung), propagandas (só Chromecast), avançado, atualizações, sobre/versões, diagnóstico | relevante ao aparelho + gerais |
+
+Nenhuma função removida na reorganização: Assistir virou
+Catálogo (listas dentro), Início perdeu catálogo/listas
+p/ o Catálogo, Controle virou Touch.
 
 | Função | Onde fica | Verificação |
 |---|---|---|

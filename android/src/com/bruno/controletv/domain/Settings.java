@@ -17,22 +17,27 @@ public final class Settings {
     /** Chave da preferência do modo avançado (desligado = simples). */
     public static final String KEY_ADVANCED = "advanced_settings";
 
-    /** Seções da navegação inferior (v3.0: quatro, sem Apps/Mais). */
+    /** Abas (v3.11.0): Início (controle remoto essencial) ·
+     * Catálogo · Touch (controle/touchpad) · Configurações. */
     public static final String[] SECTIONS = {
-            "inicio", "assistir", "controle", "configuracoes"};
+            "inicio", "catalogo", "controle", "configuracoes"};
+
+    public static final String[] SECTION_LABELS = {
+            "Início", "Catálogo", "Touch", "Configurações"};
 
     /** Normaliza seção antiga/desconhecida para a nova organização. */
     public static String normalizeSection(String section) {
         if (section == null) return "inicio";
         switch (section) {
             case "inicio":
-            case "assistir":
+            case "catalogo":
             case "controle":
             case "configuracoes":
                 return section;
+            case "assistir":
             case "apps":
-                // Grade de apps vive no Início/Assistir (v3.0).
-                return "inicio";
+                // v3.11.0: listas/catálogo/apps moram no Catálogo.
+                return "catalogo";
             case "mais":
                 return "configuracoes";
             default:

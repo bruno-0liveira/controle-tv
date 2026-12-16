@@ -5,6 +5,7 @@ import com.bruno.controletv.domain.AppVersion;
 import com.bruno.controletv.domain.DeviceSummary;
 import com.bruno.controletv.domain.Format;
 import com.bruno.controletv.domain.Cinema;
+import com.bruno.controletv.domain.ContextUi;
 import com.bruno.controletv.catalog.ContinueWatching;
 import com.bruno.controletv.profile.ProfileNews;
 import com.bruno.controletv.ui.LayoutGrid;
@@ -1264,9 +1265,9 @@ public class TestMain {
 
 
         // --- v2.1 versionamento (pedido do Bruno: controle maior)
-        check(AppVersion.VERSION_NAME.equals("3.10.1")
-                && AppVersion.VERSION_CODE == 32
-                && AppVersion.label().contains("3.10.1"),
+        check(AppVersion.VERSION_NAME.equals("3.11.0")
+                && AppVersion.VERSION_CODE == 33
+                && AppVersion.label().contains("3.11.0"),
                 "versao v2.1: nome semantico + codigo");
         check(AppVersion.compare("2.1.0", "2.0") > 0
                 && AppVersion.compare("2.0", "2.0.0") == 0
@@ -1276,8 +1277,8 @@ public class TestMain {
                 "versao v2.1: comparacao semantica");
         java.util.List<AppVersion.Entry> changelog =
                 AppVersion.changelog();
-        boolean changelogOk = changelog.size() == 32
-                && changelog.get(0).versionName.equals("3.10.1")
+        boolean changelogOk = changelog.size() == 33
+                && changelog.get(0).versionName.equals("3.11.0")
                 && changelog.get(changelog.size() - 1).versionName
                         .equals("1.0");
         for (int i = 1; i < changelog.size(); i++) {
@@ -1289,10 +1290,10 @@ public class TestMain {
         check(changelogOk
                 && AppVersion.changelogText().contains("v1.0")
                 && AppVersion.shareText("TV Samsung: teste")
-                        .contains("3.10.1"),
+                        .contains("3.11.0"),
                 "versao v2.1: historico completo e ordenado");
         UpdateManifest legacyManifest = UpdateManifest.parse(
-                "{\"versionName\":\"3.10.2\",\"versionCode\":33,"
+                "{\"versionName\":\"3.11.1\",\"versionCode\":34,"
                 + "\"apkUrl\":\"https://exemplo.com/app.apk\","
                 + "\"sha256\":\"" + "b".repeat(64) + "\","
                 + "\"notes\":\"novidades\"}");
@@ -2359,10 +2360,10 @@ public class TestMain {
         check(Settings.SECTIONS.length == 4
                 && "configuracoes".equals(Settings.SECTIONS[3]),
                 "v3.0 navegacao com 4 secoes");
-        check("inicio".equals(Settings.normalizeSection("apps"))
+        check("catalogo".equals(Settings.normalizeSection("apps"))
                 && "configuracoes".equals(
                         Settings.normalizeSection("mais"))
-                && "assistir".equals(
+                && "catalogo".equals(
                         Settings.normalizeSection("assistir"))
                 && "inicio".equals(Settings.normalizeSection(null)),
                 "v3.0 secoes antigas normalizadas");
@@ -2380,7 +2381,7 @@ public class TestMain {
                 && Settings.showCastControls(true, true)
                 && !Settings.showCastControls(true, false),
                 "v3.0 controles pelo contexto do aparelho");
-        check(AppVersion.changelog().get(14).versionCode == 18,
+        check(AppVersion.changelog().get(15).versionCode == 18,
                 "v3.0 historico preservado");
 
 
@@ -4001,6 +4002,92 @@ public class TestMain {
         check(ContentSearch.classify("Matrix", "inexistente")
                         == null,
                 "parser: serviço desconhecido volta null");
+
+        // --- v3.11.0: abas + contexto estrito + mouse
+        check(Settings.SECTIONS.length == 4
+                && "inicio".equals(Settings.SECTIONS[0])
+                && "catalogo".equals(Settings.SECTIONS[1])
+                && "controle".equals(Settings.SECTIONS[2])
+                && "configuracoes".equals(Settings.SECTIONS[3])
+                && "Catálogo".equals(Settings.SECTION_LABELS[1]),
+                "abas v3.11: Início/Catálogo/Touch/Configurações");
+        check("catalogo".equals(Settings.normalizeSection("assistir"))
+                && "catalogo".equals(Settings.normalizeSection("apps"))
+                && "inicio".equals(Settings.normalizeSection(null)),
+                "abas v3.11: legado assistir/apps cai no Catálogo");
+        ContextUi.Context tv = ContextUi.of(false, true, true);
+        ContextUi.Context cast = ContextUi.of(true, true, true);
+        check(tv == ContextUi.Context.SAMSUNG
+                && cast == ContextUi.Context.CHROMECAST
+                && ContextUi.of(false, false, false)
+                        == ContextUi.Context.NONE,
+                "contexto v3.11: seleção define a interface");
+        check(ContextUi.showSamsungRemote(tv)
+                && !ContextUi.showCastRemote(tv)
+                && ContextUi.showTouchpadMouse(tv)
+                && ContextUi.showTvPlusChannels(tv)
+                && !ContextUi.showAdGuard(tv)
+                && !ContextUi.showCastProgress(tv),
+                "contexto Samsung: só funções da TV");
+        check(ContextUi.showCastRemote(cast)
+                && ContextUi.showCastProgress(cast)
+                && ContextUi.showAdGuard(cast)
+                && !ContextUi.showTouchpadMouse(cast)
+                && !ContextUi.showOrganizeTv(cast)
+                && !ContextUi.showTvPlusChannels(cast),
+                "contexto Chromecast: só funções do Cast");
+        check(ContextUi.showTvPlusSection(cast, true)
+                && ContextUi.showTvPlusShortcut(cast, true)
+                && ContextUi.showTvPlusSection(tv, true)
+                && !ContextUi.showTvPlusShortcut(tv, true)
+                && !ContextUi.showTvPlusSection(cast, false),
+                "TV Plus: sempre visível no Catálogo c/ TV salva");
+        check(ContextUi.deviceLabel(tv, "BU8000", "Sala")
+                        .contains("BU8000")
+                && ContextUi.deviceLabel(cast, "BU8000", "Sala")
+                        .contains("Sala"),
+                "contexto: aparelho discreto no topo");
+        String move = SamsungProtocol.mouseMoveMessage(12, -7,
+                123456L);
+        check(move.contains("\"Cmd\":\"Move\"")
+                && move.contains("ProcessMouseDevice")
+                && move.contains("\"x\":12")
+                && move.contains("\"y\":-7"),
+                "mouse: Move ProcessMouseDevice c/ Position");
+        check(SamsungProtocol.mouseClickMessage(true)
+                        .contains("LeftClick")
+                && SamsungProtocol.mouseClickMessage(false)
+                        .contains("RightClick")
+                && SamsungProtocol.isTouchEvent(
+                        "ms.remote.touchEnable")
+                && SamsungProtocol.isTouchEvent(
+                        "ms.remote.touchDisable")
+                && !SamsungProtocol.isTouchEvent(
+                        "ms.remote.imeStart"),
+                "mouse: cliques + eventos touch da TV");
+        int[] d1 = TouchpadGestures.mouseDelta(10, -10,
+                TouchpadGestures.Sensitivity.NORMAL);
+        int[] d2 = TouchpadGestures.mouseDelta(10000, 0,
+                TouchpadGestures.Sensitivity.HIGH);
+        check(d1[0] == 16 && d1[1] == -16
+                && d2[0] == TouchpadGestures.MOUSE_MAX_DELTA,
+                "mouse: delta escala e limita");
+        check(TouchpadGestures.mouseMoveDue(0, 40)
+                && !TouchpadGestures.mouseMoveDue(100, 120)
+                && TouchpadGestures.Mode.parse("ARROWS")
+                        == TouchpadGestures.Mode.ARROWS
+                && TouchpadGestures.Mode.parse(null)
+                        == TouchpadGestures.Mode.MOUSE,
+                "mouse: throttle + modo persistido");
+        OrganizeTv.Marks rmMarks = new OrganizeTv.Marks();
+        rmMarks.setMark("plex", OrganizeTv.Mark.REMOVE);
+        OrganizeTv.Queue rmQueue = OrganizeTv.Queue.build(
+                java.util.Collections.singletonList(
+                        new OrganizeTv.Candidate("Plex",
+                                "plex", true)), rmMarks);
+        check(OrganizeTv.guideFor(rmQueue.next())
+                        .contains("armazenamento"),
+                "organizar: guia pelo armazenamento (BU8000)");
 
         System.out.println("TODOS OS " + checks + " TESTES PASSARAM");
     }

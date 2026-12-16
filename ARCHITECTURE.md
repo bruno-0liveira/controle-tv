@@ -1,9 +1,32 @@
-# Arquitetura — CastControl (v3.10.1)
+# Arquitetura — CastControl (v3.11.0)
 
 App Android nativo em **Java puro, sem dependências e sem Gradle**
 (`android/build.sh`: aapt2 + javac + d8 + zipalign + apksigner).
 UI em Views programáticas (sem XML de layout), textos em pt-BR,
 código e nomes em inglês. Pacote base: `com.bruno.controletv`.
+
+## Novidades v3.11.0 — 4 abas, contexto estrito, mouse
+
+- Abas: Início (controle remoto essencial) · Catálogo
+  (busca/TV Plus/YouTube/catálogo/listas) · Touch
+  (touchpad/tocando/progresso) · Configurações
+  (aparelhos/perfil/tema/avançado). `Settings.SECTIONS`
+  v3.11; legado assistir/apps → catalogo.
+- `domain/ContextUi` (pura): interface por contexto
+  estrito — Samsung só funções da TV, Chromecast só as
+  dele; TV Plus sempre visível no Catálogo (canais no
+  Samsung, atalho de troca no Chromecast).
+- Mouse: `SamsungProtocol.mouseMoveMessage/
+  mouseClickMessage` (ProcessMouseDevice, evidência
+  samsungctl/openHAB; TV emitiu touchEnable/Disable no
+  diagnóstico real), `TouchpadGestures.Mode/mouseDelta`
+  (escala/teto/throttle), TouchpadView modo mouse
+  (deslizar=Move, toque=LeftClick, 2 dedos=RightClick,
+  segurar=Opções). Sem press/release documentado:
+  arrastar c/ botão segurado não é prometido. Modo
+  Setas é a reserva honesta.
+- Organizar: exclusão guiada pelo gerenciamento de
+  armazenamento (confirmado na BU8000) + sondagem.
 
 ## Novidades v3.10.1 — correções do diagnóstico real
 

@@ -34,8 +34,8 @@ import java.util.regex.Pattern;
 public final class AppVersion {
     private AppVersion() {}
 
-    public static final String VERSION_NAME = "3.10.1";
-    public static final int VERSION_CODE = 32;
+    public static final String VERSION_NAME = "3.11.0";
+    public static final int VERSION_CODE = 33;
     /** Data da entrega desta versão (AAAA-MM-DD). */
     public static final String BUILD_DATE = "2026-12-16";
 
@@ -62,6 +62,25 @@ public final class AppVersion {
     private static final List<Entry> CHANGELOG = new ArrayList<>();
     static {
         // Mais nova primeiro. Datas = dia da entrega ao Bruno.
+        CHANGELOG.add(new Entry("3.11.0", 33, "2026-12-16",
+                "Reorganização profissional em 4 abas: "
+                + "Início virou controle remoto essencial "
+                + "(só power/volume/canal/D-pad/play, sem "
+                + "catálogo); Catálogo concentra busca, "
+                + "Samsung TV Plus bem visível (não some "
+                + "mais com Chromecast selecionado — vira "
+                + "atalho claro p/ abrir na TV), YouTube, "
+                + "novidades e suas listas; Touch reúne "
+                + "touchpad, tocando agora e progresso; "
+                + "Configurações com aparelhos, perfil e "
+                + "avançado. Interface por contexto estrito: "
+                + "TV selecionada só mostra funções da TV, "
+                + "Chromecast só as dele. Novo modo Mouse no "
+                + "touchpad (ponteiro na TV pelo canal que "
+                + "ela anunciou; modo Setas continua). "
+                + "Excluir app guiado pelo gerenciamento de "
+                + "armazenamento da TV (confirmado na "
+                + "BU8000), com conferência depois."));
         CHANGELOG.add(new Entry("3.10.1", 32, "2026-12-16",
                 "Correções do diagnóstico real na TV: o "
                 + "Chromecast salvo inalcançável não é mais "
