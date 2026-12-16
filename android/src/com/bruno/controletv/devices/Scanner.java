@@ -3,6 +3,7 @@ package com.bruno.controletv.devices;
 import com.bruno.controletv.data.Diag;
 import com.bruno.controletv.data.NetUtil;
 import com.bruno.controletv.domain.AppInfo;
+import com.bruno.controletv.domain.Format;
 import com.bruno.controletv.devices.samsung.SamsungProtocol;
 import com.bruno.controletv.devices.samsung.TvApps;
 import com.bruno.controletv.devices.samsung.WsClient;
@@ -68,6 +69,10 @@ public final class Scanner {
     private static final int CONNECT_TIMEOUT_MS = 220;
     private static final AtomicBoolean SCANNING = new AtomicBoolean(false);
     private static volatile ExecutorService activePool;
+    // v3.7.0: busca automática do Início (só Samsung, leve).
+    private static final AtomicBoolean AUTO_SEARCHING =
+            new AtomicBoolean(false);
+    private static volatile ExecutorService autoPool;
 
     public static final class Device {
         public String ip;
@@ -364,13 +369,19 @@ public final class Scanner {
 
     /** GET http://<ip>:8001/api/v2/ — identidade da TV Samsung. */
     public static SamsungProtocol.TvInfo fetchTvInfo(String ip) {
+        return fetchTvInfo(ip, 1500, 2000);
+    }
+
+    static SamsungProtocol.TvInfo fetchTvInfo(String ip,
+                                              int connectMs,
+                                              int readMs) {
         HttpURLConnection conn = null;
         try {
             URL url = new URL("http://" + ip + ":8001/api/v2/");
             conn = (HttpURLConnection) url.openConnection();
             conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(1500);
-            conn.setReadTimeout(2000);
+            conn.setConnectTimeout(connectMs);
+            conn.setReadTimeout(readMs);
             conn.setRequestProperty("User-Agent", AppInfo.NAME + "/1.5");
             if (conn.getResponseCode() != 200) return null;
             try (InputStream in = conn.getInputStream()) {
@@ -387,6 +398,176 @@ public final class Scanner {
         } finally {
             if (conn != null) conn.disconnect();
         }
+    }
+
+
+    // ---------------------------------- busca automática (v3.7.0)
+
+    /** Callback da busca automática de TVs Samsung do Início. */
+    public interface TvSearchCallback {
+        /** TV identificada (ao vivo, conforme responde). */
+        void onTvFound(Device device);
+        void onFinished(List<Device> tvs, String ownIp, int prefix,
+                        long elapsedMs);
+        void onError(String message, boolean noWifi);
+    }
+
+    public static boolean isAutoSearching() {
+        return AUTO_SEARCHING.get();
+    }
+
+    /** Para a busca automática (sair do Início/segundo plano). */
+    public static void cancelAutoSearch() {
+        ExecutorService pool = autoPool;
+        if (pool != null) pool.shutdownNow();
+    }
+
+    /**
+     * Varredura leve da sub-rede Wi-Fi só atrás de TV Samsung
+     * (v3.7.0): testa a porta 8001 de cada endereço da sub-rede
+     * (concorrência e timeouts curtos, sem inundar a rede) e
+     * identifica quem responder com GET /api/v2/ (modelo/nome/
+     * MAC). Não é o scanner completo das Configurações (que
+     * lista todos os aparelhos e portas): aqui só TV Samsung
+     * interessa, para rodar sozinho ao abrir o Início.
+     * Cancelável; callback final garantido uma vez só.
+     * Diagnóstico com IP mascarado e sem token.
+     */
+    public static void searchSamsungTvs(Context ctx,
+                                        TvSearchCallback cb) {
+        if (!AUTO_SEARCHING.compareAndSet(false, true)) {
+            Diag.log("busca", "já havia busca automática em "
+                    + "andamento; ignorando pedido repetido");
+            cb.onError("Já estou buscando aparelhos. "
+                    + "Aguarde terminar.", false);
+            return;
+        }
+        Context app = ctx.getApplicationContext();
+        Thread t = new Thread(() -> {
+            AtomicBoolean delivered = new AtomicBoolean(false);
+            long start = System.currentTimeMillis();
+            try {
+                doSearchSamsungTvs(app, new TvSearchCallback() {
+                    @Override public void onTvFound(Device d) {
+                        safe(() -> cb.onTvFound(d));
+                    }
+                    @Override public void onFinished(
+                            List<Device> tvs, String ownIp,
+                            int prefix, long elapsedMs) {
+                        if (delivered.compareAndSet(false, true)) {
+                            safe(() -> cb.onFinished(tvs, ownIp,
+                                    prefix, elapsedMs));
+                        }
+                    }
+                    @Override public void onError(String message,
+                                                  boolean noWifi) {
+                        if (delivered.compareAndSet(false, true)) {
+                            safe(() -> cb.onError(message, noWifi));
+                        }
+                    }
+                }, start);
+            } catch (Throwable e) {
+                Diag.logError("busca",
+                        "erro inesperado na busca automática", e);
+                if (delivered.compareAndSet(false, true)) {
+                    safe(() -> cb.onError("A busca de aparelhos "
+                            + "falhou (" + WsClient.describe(e)
+                            + "). Toque em \"Buscar aparelhos\" "
+                            + "para tentar de novo.", false));
+                }
+            } finally {
+                AUTO_SEARCHING.set(false);
+                autoPool = null;
+            }
+        }, "home-tv-search");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static void doSearchSamsungTvs(Context ctx,
+                                           TvSearchCallback cb,
+                                           long startMs) {
+        NetworkInfo net = wifiInfo(ctx);
+        if (net == null || net.ip == null
+                || !NetUtil.isValidIp(net.ip)) {
+            Diag.log("busca", "sem Wi-Fi detectado; busca "
+                    + "automática não varreu a rede");
+            cb.onError("Sem Wi-Fi: conecte o celular no mesmo "
+                    + "Wi-Fi da TV e do Chromecast e toque em "
+                    + "\"Buscar aparelhos\".", true);
+            return;
+        }
+        List<String> targets = NetUtil.scanTargets(net.ip,
+                net.prefix);
+        Diag.log("busca", "varrendo sub-rede do Wi-Fi ("
+                + Format.maskIp(net.ip) + "/" + net.prefix
+                + ", " + targets.size() + " endereços) atrás "
+                + "de TV Samsung");
+        Map<String, Device> found = new ConcurrentHashMap<>();
+        // 24 sondagens por vez, 250ms por porta: /24 inteiro
+        // em poucos segundos, sem inundar roteador/aparelhos.
+        ExecutorService pool = Executors.newFixedThreadPool(24);
+        autoPool = pool;
+        for (String ip : targets) {
+            pool.submit(() -> {
+                try {
+                    Device d = probeSamsung(ip);
+                    if (d != null && found.putIfAbsent(ip, d) == null) {
+                        Diag.log("busca", "TV Samsung achada: "
+                                + d.tv.displayName() + " modelo="
+                                + d.tv.modelName + " em "
+                                + Format.maskIp(d.ip));
+                        cb.onTvFound(d);
+                    }
+                } catch (Throwable ignored) {
+                    // Endereço mudo/fechado: segue a varredura.
+                }
+            });
+        }
+        pool.shutdown();
+        boolean finished;
+        try {
+            finished = pool.awaitTermination(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            finished = false;
+        }
+        if (!finished) {
+            Diag.log("busca", "tempo da varredura esgotado ou "
+                    + "busca cancelada; usando o que respondeu");
+            pool.shutdownNow();
+            try { pool.awaitTermination(2, TimeUnit.SECONDS); }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        List<Device> tvs = new ArrayList<>(found.values());
+        tvs.sort((a, b) -> Long.compare(NetUtil.ipToLong(a.ip),
+                NetUtil.ipToLong(b.ip)));
+        long elapsed = System.currentTimeMillis() - startMs;
+        Diag.log("busca", "varredura Samsung terminou: "
+                + tvs.size() + " TV(s) em " + elapsed + "ms");
+        cb.onFinished(tvs, net.ip, net.prefix, elapsed);
+    }
+
+    /** Porta 8001 aberta + /api/v2/ Samsung = TV identificada. */
+    private static Device probeSamsung(String ip) {
+        try (Socket s = new Socket()) {
+            s.connect(new InetSocketAddress(ip, 8001), 250);
+        } catch (Throwable e) {
+            return null;
+        }
+        SamsungProtocol.TvInfo info = fetchTvInfo(ip, 800, 1200);
+        if (info == null || !info.isSamsungTv) return null;
+        Device d = new Device();
+        d.ip = ip;
+        d.tv = info;
+        d.openPorts.add(8001);
+        if (info.wifiMac != null
+                && NetUtil.isValidMac(info.wifiMac)) {
+            d.mac = info.wifiMac.toUpperCase();
+        }
+        return d;
     }
 
     /** Wake-on-LAN: broadcast geral + dirigido, UDP 9, saindo pelo Wi-Fi. */

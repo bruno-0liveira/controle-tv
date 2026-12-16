@@ -4,6 +4,41 @@ Registro das versões até a v3.5.1, quando o aplicativo se chamava **Controle T
 
 ---
 
+## v3.7.0 — busca automática de aparelhos na tela inicial
+
+- Pedido do Bruno: "na tela de início, põe para ele buscar
+  automaticamente os aparelhos conectados na rede" — com
+  **apenas um botão** de buscar: a busca roda sozinha ao
+  abrir o Início e o botão **🔍 Buscar aparelhos** força na
+  hora (desabilitado/"Buscando aparelhos na rede..." durante
+  a varredura; é o mesmo botão do "tentar de novo" quando
+  nada responde, sem outros controles de rede no Início).
+- Samsung: varredura da sub-rede Wi-Fi (não só o IP salvo),
+  24 sondagens simultâneas com timeout curto na porta 8001
+  e identificação por `GET /api/v2/` (modelo/nome/MAC).
+  Chromecast: descoberta mDNS `_googlecast._tcp` sempre
+  (não só sem salvo). Sonda rápida dos salvos em paralelo;
+  lista/chooser atualizando ao vivo; um só aparelho
+  seleciona sozinho, os dois mostram o seletor (escolha
+  lembrada/manual respeitada, anti-flap com histerese).
+- Repetição com debounce: voltar ao Início em seguida não
+  revarre (20s), re-busca completa a cada ~60s enquanto
+  estiver no Início, teto de 12s, para ao sair da tela ou
+  ir para segundo plano. Sem Wi-Fi: mensagem clara.
+- Adoção segura (`domain/AutoDiscovery`): aparelho novo é
+  salvo; IP novo da TV conhecida (MAC/modelo) ou do
+  Chromecast conhecido (mesmo nome) atualiza o cadastro
+  migrando token/pin sem apagar pareamento; outra
+  TV/Chromecast da casa é listada, mas não substitui o
+  salvo automaticamente.
+- Diagnóstico registra a busca (início, achados por tipo,
+  duração) com IPs mascarados e sem tokens. Interruptor
+  "Buscar aparelhos automaticamente na tela inicial" nas
+  configurações avançadas, ligado por padrão.
+- 425 testes JVM passando (11 novos de AutoDiscovery).
+  Versão pronta para atualização automática: `update.json`
+  v3.7.0 na main; falta a Release manual v3.7.0 com o APK.
+
 # Controle TV do Bruno
 
 App Android feito só para o Bruno (que vive perdendo o controle

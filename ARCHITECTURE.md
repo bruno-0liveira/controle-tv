@@ -1,9 +1,41 @@
-# Arquitetura — CastControl (v3.6.0)
+# Arquitetura — CastControl (v3.7.0)
 
 App Android nativo em **Java puro, sem dependências e sem Gradle**
 (`android/build.sh`: aapt2 + javac + d8 + zipalign + apksigner).
 UI em Views programáticas (sem XML de layout), textos em pt-BR,
 código e nomes em inglês. Pacote base: `com.bruno.controletv`.
+
+## Novidades v3.7.0 — busca automática no Início
+
+- Ao abrir/voltar à tela inicial (e a cada ~60s enquanto
+  estiver nela, com debounce de 20s), o app busca sozinho os
+  aparelhos da rede: `Scanner.searchSamsungTvs` varre a
+  sub-rede Wi-Fi (24 sondagens simultâneas, 250ms por porta
+  8001, identificação por `GET /api/v2/`) e a descoberta mDNS
+  `_googlecast._tcp` roda em paralelo, junto da sonda rápida
+  dos aparelhos salvos. Tudo em segundo plano, teto de 12s,
+  cancelado ao sair do Início ou ir para segundo plano.
+- UI limpa: linha discreta "Buscando aparelhos na rede..."
+  com o que já foi achado ao vivo e **um único botão**
+  **🔍 Buscar aparelhos** (desabilitado/buscando durante a
+  varredura) para forçar na hora — também é o "tentar de
+  novo" do estado vazio. Um só aparelho seleciona sozinho;
+  TV + Chromecast mostram o seletor de sempre (escolha
+  lembrada vence; re-busca periódica mantém o primeiro
+  identificado e a disponibilidade anterior só cai no fim
+  da busca — anti-flap).
+- Adoção sem perder pareamento (`domain/AutoDiscovery`,
+  lógica pura testada): aparelho novo é salvo; IP novo da
+  TV conhecida (MAC ou modelo conferindo) ou do Chromecast
+  conhecido (mesmo nome) atualiza o cadastro migrando
+  token/pin (nada é apagado); outra TV/Chromecast da casa
+  aparece na lista, mas não substitui o salvo sozinho.
+- Sem Wi-Fi: mensagem clara, sem varredura infinita.
+  Diagnóstico registra início/achados por tipo/duração com
+  IPs mascarados e sem tokens. Interruptor "Buscar
+  aparelhos automaticamente na tela inicial" nas
+  configurações avançadas (ligado por padrão; o botão
+  manual funciona mesmo desligado).
 
 ## Novidades v3.6.0 — CastControl + refatoração
 

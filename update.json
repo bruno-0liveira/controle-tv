@@ -1,9 +1,8 @@
 {
-  "versionCode": 27,
-  "versionName": "3.6.0",
-  "apkUrl": "https://github.com/bruno-0liveira/controle-tv/releases/download/v3.6.0/controle-tv-bruno.apk",
-  "sha256": "5738f50f6e80b37f098d7f5ec08b8aae1d71f121c53b1ff69f0c979d04f8e079",
-  "sizeBytes": 311878,
-  "notes": "CastControl: novo nome do aplicativo (antes Controle TV do Bruno), refatoração de manutenibilidade e documentação completa. Instala por cima, sem perder dados.",
-  "minVersionCode": 0
+  "versionCode": 28,
+  "versionName": "3.7.0",
+  "apkUrl": "https://github.com/bruno-0liveira/controle-tv/releases/download/v3.7.0/controle-tv-bruno.apk",
+  "sha256": "206b73d64a37a8ce264ce81ac1fea443e40ae95c49f0237ea909a559db04512c",
+  "sizeBytes": 320070,
+  "notes": "Busca automática de aparelhos na tela inicial: ao abrir o Início, o CastControl procura sozinho a TV Samsung em toda a rede Wi-Fi e o Chromecast, com um único botão Buscar aparelhos para forçar na hora. Instala por cima, sem perder dados."
 }

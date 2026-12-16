@@ -34,8 +34,8 @@ import java.util.regex.Pattern;
 public final class AppVersion {
     private AppVersion() {}
 
-    public static final String VERSION_NAME = "3.6.0";
-    public static final int VERSION_CODE = 27;
+    public static final String VERSION_NAME = "3.7.0";
+    public static final int VERSION_CODE = 28;
     /** Data da entrega desta versão (AAAA-MM-DD). */
     public static final String BUILD_DATE = "2026-12-16";
 
@@ -62,6 +62,22 @@ public final class AppVersion {
     private static final List<Entry> CHANGELOG = new ArrayList<>();
     static {
         // Mais nova primeiro. Datas = dia da entrega ao Bruno.
+        CHANGELOG.add(new Entry("3.7.0", 28, "2026-12-16",
+                "Busca automática de aparelhos na tela "
+                + "inicial: ao abrir o Início (e de tempos "
+                + "em tempos enquanto estiver nele), o "
+                + "aplicativo procura sozinho a TV Samsung "
+                + "em toda a rede Wi-Fi e o Chromecast, "
+                + "mostrando \"Buscando aparelhos na "
+                + "rede...\" e o que já achou. Um único "
+                + "botão \"Buscar aparelhos\" força a "
+                + "busca na hora. Um só aparelho conectado "
+                + "é selecionado sozinho; os dois mostram "
+                + "o seletor de sempre. Se o IP da TV ou "
+                + "do Chromecast conhecido mudar, o "
+                + "cadastro acompanha sem perder o "
+                + "pareamento. Dá para desligar a busca "
+                + "automática nas configurações avançadas."));
         CHANGELOG.add(new Entry("3.6.0", 27, "2026-12-16",
                 "O aplicativo agora se chama CastControl: "
                 + "nome novo no celular, nas telas, nas "

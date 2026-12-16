@@ -1,5 +1,6 @@
 import com.bruno.controletv.ads.AdGuard;
 import com.bruno.controletv.domain.AppInfo;
+import com.bruno.controletv.domain.AutoDiscovery;
 import com.bruno.controletv.domain.AppVersion;
 import com.bruno.controletv.domain.DeviceSummary;
 import com.bruno.controletv.domain.Format;
@@ -1224,9 +1225,9 @@ public class TestMain {
 
 
         // --- v2.1 versionamento (pedido do Bruno: controle maior)
-        check(AppVersion.VERSION_NAME.equals("3.6.0")
-                && AppVersion.VERSION_CODE == 27
-                && AppVersion.label().contains("3.6.0"),
+        check(AppVersion.VERSION_NAME.equals("3.7.0")
+                && AppVersion.VERSION_CODE == 28
+                && AppVersion.label().contains("3.7.0"),
                 "versao v2.1: nome semantico + codigo");
         check(AppVersion.compare("2.1.0", "2.0") > 0
                 && AppVersion.compare("2.0", "2.0.0") == 0
@@ -1236,8 +1237,8 @@ public class TestMain {
                 "versao v2.1: comparacao semantica");
         java.util.List<AppVersion.Entry> changelog =
                 AppVersion.changelog();
-        boolean changelogOk = changelog.size() == 27
-                && changelog.get(0).versionName.equals("3.6.0")
+        boolean changelogOk = changelog.size() == 28
+                && changelog.get(0).versionName.equals("3.7.0")
                 && changelog.get(changelog.size() - 1).versionName
                         .equals("1.0");
         for (int i = 1; i < changelog.size(); i++) {
@@ -1249,10 +1250,10 @@ public class TestMain {
         check(changelogOk
                 && AppVersion.changelogText().contains("v1.0")
                 && AppVersion.shareText("TV Samsung: teste")
-                        .contains("3.6.0"),
+                        .contains("3.7.0"),
                 "versao v2.1: historico completo e ordenado");
         UpdateManifest legacyManifest = UpdateManifest.parse(
-                "{\"versionName\":\"3.6.1\",\"versionCode\":28,"
+                "{\"versionName\":\"3.7.1\",\"versionCode\":29,"
                 + "\"apkUrl\":\"https://exemplo.com/app.apk\","
                 + "\"sha256\":\"" + "b".repeat(64) + "\","
                 + "\"notes\":\"novidades\"}");
@@ -2340,7 +2341,7 @@ public class TestMain {
                 && Settings.showCastControls(true, true)
                 && !Settings.showCastControls(true, false),
                 "v3.0 controles pelo contexto do aparelho");
-        check(AppVersion.changelog().get(9).versionCode == 18,
+        check(AppVersion.changelog().get(10).versionCode == 18,
                 "v3.0 historico preservado");
 
 
@@ -2821,9 +2822,9 @@ public class TestMain {
         check(UpdateManifest.MAX_APK_BYTES
                         == 20L * 1024 * 1024,
                 "v3.3 update teto de tamanho saneado");
-        check(AppVersion.VERSION_CODE == 27
-                && "3.6.0".equals(AppVersion.VERSION_NAME),
-                "v3.6.0 versionamento 3.6.0 codigo 27");
+        check(AppVersion.VERSION_CODE == 28
+                && "3.7.0".equals(AppVersion.VERSION_NAME),
+                "v3.7.0 versionamento 3.7.0 codigo 28");
 
         // --- v3.3 auditoria logica: mute nao confirmado
         AdGuard.Machine adMachine = new AdGuard.Machine();
@@ -2917,7 +2918,7 @@ public class TestMain {
                 "v3.6 nome CastControl, APK e repo compativeis");
         check(AppInfo.NAME.equals(SamsungProtocol.CLIENT_NAME)
                 && AppVersion.shareText(null)
-                        .startsWith("CastControl v3.6.0")
+                        .startsWith("CastControl v3.7.0")
                 && Profile.reportText(
                         java.util.Collections.emptyList(), 30,
                         System.currentTimeMillis())
@@ -3006,7 +3007,7 @@ public class TestMain {
         diag36.crashReport = "falha de teste";
         diag36.logSnapshot = "registro de teste";
         String diagText36 = DiagnosticsText.build(diag36);
-        check(diagText36.startsWith("CastControl v3.6.0")
+        check(diagText36.startsWith("CastControl v3.7.0")
                 && diagText36.contains("ip=192.168.*.*")
                 && !diagText36.contains("192.168.0.50")
                 && diagText36.contains("n\u00e3o verificado ainda")
@@ -3025,6 +3026,150 @@ public class TestMain {
                                 .ERROR_NETWORK_TIMEOUT))
                 && VoiceErrorText.message(999).contains("c\u00f3digo 999"),
                 "v3.6 VoiceErrorText mensagens por codigo");
+
+
+        // --- v3.7.0 busca automatica no Inicio (AutoDiscovery)
+        long t0 = 1_000_000L;
+        check(AutoDiscovery.shouldSearch(
+                        AutoDiscovery.Trigger.AUTO_ENTER,
+                        true, true, true, false, 0, t0)
+                && !AutoDiscovery.shouldSearch(
+                        AutoDiscovery.Trigger.AUTO_ENTER,
+                        false, true, true, false, 0, t0)
+                && !AutoDiscovery.shouldSearch(
+                        AutoDiscovery.Trigger.AUTO_ENTER,
+                        true, false, true, false, 0, t0)
+                && !AutoDiscovery.shouldSearch(
+                        AutoDiscovery.Trigger.AUTO_ENTER,
+                        true, true, false, false, 0, t0)
+                && !AutoDiscovery.shouldSearch(
+                        AutoDiscovery.Trigger.AUTO_ENTER,
+                        true, true, true, true, 0, t0),
+                "v3.7 busca auto ao abrir: ligado+inicio+frente");
+        check(!AutoDiscovery.shouldSearch(
+                        AutoDiscovery.Trigger.AUTO_ENTER,
+                        true, true, true, false, t0,
+                        t0 + AutoDiscovery.MIN_AUTO_GAP_MS - 1)
+                && AutoDiscovery.shouldSearch(
+                        AutoDiscovery.Trigger.AUTO_ENTER,
+                        true, true, true, false, t0,
+                        t0 + AutoDiscovery.MIN_AUTO_GAP_MS)
+                && !AutoDiscovery.shouldSearch(
+                        AutoDiscovery.Trigger.AUTO_PERIODIC,
+                        true, true, true, false, t0,
+                        t0 + AutoDiscovery.MIN_AUTO_GAP_MS)
+                && AutoDiscovery.shouldSearch(
+                        AutoDiscovery.Trigger.AUTO_PERIODIC,
+                        true, true, true, false, t0,
+                        t0 + AutoDiscovery.PERIODIC_MS),
+                "v3.7 debounce voltar x periodica 60s");
+        check(AutoDiscovery.shouldSearch(
+                        AutoDiscovery.Trigger.MANUAL,
+                        false, true, true, false, t0, t0 + 1)
+                && !AutoDiscovery.shouldSearch(
+                        AutoDiscovery.Trigger.MANUAL,
+                        true, true, true, true, 0, t0)
+                && !AutoDiscovery.shouldSearch(
+                        AutoDiscovery.Trigger.MANUAL,
+                        true, false, true, false, 0, t0),
+                "v3.7 botao forca mesmo desligado, nunca 2x");
+        check(AutoDiscovery.firstIdentifiedFor(
+                        AutoDiscovery.Trigger.AUTO_PERIODIC,
+                        DeviceHome.Device.CHROMECAST)
+                        == DeviceHome.Device.CHROMECAST
+                && AutoDiscovery.firstIdentifiedFor(
+                        AutoDiscovery.Trigger.AUTO_ENTER,
+                        DeviceHome.Device.CHROMECAST)
+                        == DeviceHome.Device.NONE
+                && AutoDiscovery.firstIdentifiedFor(
+                        AutoDiscovery.Trigger.MANUAL, null)
+                        == DeviceHome.Device.NONE,
+                "v3.7 anti-flap primeiro identificado");
+        check(AutoDiscovery.decideTv(false, null, null, null,
+                        "192.168.0.50", null, "X", "X")
+                        == AutoDiscovery.TvAdoption.IGNORE_NOT_SAMSUNG
+                && AutoDiscovery.decideTv(true, null, null, null,
+                        "192.168.0.50", "AA:BB:CC:DD:EE:FF",
+                        "UN65BU8000", "TV da Sala")
+                        == AutoDiscovery.TvAdoption.ADOPT_NEW
+                && AutoDiscovery.decideTv(true, "192.168.0.50",
+                        "AA:BB:CC:DD:EE:FF", "TV da Sala",
+                        "192.168.0.50", "AA:BB:CC:DD:EE:FF",
+                        "UN65BU8000", "TV da Sala")
+                        == AutoDiscovery.TvAdoption.KEEP_SAME_IP,
+                "v3.7 adocao TV nova/mesmo IP/nao Samsung");
+        check(AutoDiscovery.decideTv(true, "192.168.0.50",
+                        "AA:BB:CC:DD:EE:FF", "TV da Sala",
+                        "192.168.0.60", "aa-bb-cc-dd-ee-ff",
+                        "UN65BU8000", "TV da Sala")
+                        == AutoDiscovery.TvAdoption.UPDATE_IP_SAME_TV
+                && AutoDiscovery.decideTv(true, "192.168.0.50",
+                        "AA:BB:CC:DD:EE:FF", "TV da Sala",
+                        "192.168.0.60", "11:22:33:44:55:66",
+                        "UN65BU8000", "TV da Sala")
+                        == AutoDiscovery.TvAdoption.IGNORE_DIFFERENT_TV,
+                "v3.7 IP novo mesmo MAC atualiza, MAC outro nao");
+        check(AutoDiscovery.decideTv(true, "192.168.0.50",
+                        null, "UN65BU8000", "192.168.0.60", null,
+                        "UN65BU8000", "Outra")
+                        == AutoDiscovery.TvAdoption.UPDATE_IP_SAME_TV
+                && AutoDiscovery.decideTv(true, "192.168.0.50",
+                        null, "TV da Sala", "192.168.0.60", null,
+                        "UN55MU6100", "TV do Quarto")
+                        == AutoDiscovery.TvAdoption.IGNORE_DIFFERENT_TV
+                && AutoDiscovery.decideTv(true, "192.168.0.50",
+                        null, null, "192.168.0.60", null,
+                        "UN65BU8000", "TV da Sala")
+                        == AutoDiscovery.TvAdoption.UPDATE_IP_SAME_TV,
+                "v3.7 modelo bate atualiza, outra TV nao rouba");
+        check(AutoDiscovery.decideCast(null, null,
+                        "192.168.0.30", "Sala")
+                        == AutoDiscovery.CastAdoption.ADOPT_NEW
+                && AutoDiscovery.decideCast("192.168.0.30",
+                        "Sala", "192.168.0.30", "Sala")
+                        == AutoDiscovery.CastAdoption.KEEP_SAME_IP
+                && AutoDiscovery.decideCast("192.168.0.30",
+                        "Sala", "192.168.0.31", "sala")
+                        == AutoDiscovery.CastAdoption.UPDATE_IP_SAME_CAST
+                && AutoDiscovery.decideCast("192.168.0.30",
+                        "Sala", "192.168.0.31", "Quarto")
+                        == AutoDiscovery.CastAdoption.IGNORE_DIFFERENT_CAST
+                && AutoDiscovery.decideCast("192.168.0.30",
+                        "Sala", null, "Sala")
+                        == AutoDiscovery.CastAdoption.IGNORE,
+                "v3.7 adocao Chromecast/IP novo/outro");
+        check(AutoDiscovery.statusText(true, false,
+                        java.util.Collections.emptyList())
+                        .equals("Buscando aparelhos na rede...")
+                && AutoDiscovery.statusText(true, false,
+                        java.util.Arrays.asList(
+                                "\uD83D\uDCFA TV da Sala"))
+                        .contains("j\u00e1 achei")
+                && AutoDiscovery.statusText(false, true, null)
+                        .startsWith("Sem Wi-Fi")
+                && AutoDiscovery.statusText(false, false, null)
+                        .contains("Buscar aparelhos")
+                && AutoDiscovery.statusText(false, false,
+                        java.util.Arrays.asList("A", "A", "B"))
+                        .equals("Na rede agora: A \u00b7 B"),
+                "v3.7 textos buscando/sem wifi/vazio/lista");
+        check("🔍 Buscar aparelhos".equals(
+                        AutoDiscovery.BUTTON_LABEL)
+                && AutoDiscovery.BUTTON_SEARCHING_LABEL
+                        .equals("Buscando aparelhos na rede...")
+                && AutoDiscovery.toggleLabel(true).contains(
+                        "automaticamente na tela inicial: ligado")
+                && AutoDiscovery.toggleLabel(false)
+                        .endsWith("desligado")
+                && "home_auto_search".equals(
+                        AutoDiscovery.KEY_AUTO_SEARCH),
+                "v3.7 botao unico e interruptor avancado");
+        check(AutoDiscovery.joinLabels(java.util.Arrays.asList(
+                        "1", "2", "3", "4", "5", "6"))
+                        .equals("1 \u00b7 2 \u00b7 3 \u00b7 4 \u00b7 +2")
+                && AutoDiscovery.SEARCH_WINDOW_MS
+                        > AutoDiscovery.CAST_WINDOW_MS,
+                "v3.7 lista com teto e janelas de tempo");
 
         System.out.println("TODOS OS " + checks + " TESTES PASSARAM");
     }

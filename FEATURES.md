@@ -1,13 +1,14 @@
-# Funcionalidades — onde fica e como foi verificada (v3.6.0 — CastControl)
+# Funcionalidades — onde fica e como foi verificada (v3.7.0 — CastControl)
 
 Auditoria da v3.2.0, atualizada na v3.3.0: cada função tem **um lugar canônico**.
 Verificação: **JVM** = teste automatizado em
-`android/tests/TestMain.java` (414 testes); **manual** = só
+`android/tests/TestMain.java` (425 testes); **manual** = só
 confirma no aparelho do Bruno (TV/Chromecast reais).
 
 | Função | Onde fica | Verificação |
 |---|---|---|
 | Identificar TV/Chromecast (primeiro, seletor se os dois) | Início | JVM (DeviceHome) + manual |
+| **Busca automática de aparelhos** (varredura Samsung na sub-rede + mDNS Chromecast ao abrir/voltar/periódico, botão único **🔍 Buscar aparelhos**) | Início (interruptor em Configurações avançadas) | JVM (AutoDiscovery: quando buscar/debounce/adoção/IP novo) + manual na rede real |
 | Navegar/buscar/assistir, catálogo, apps do selecionado | Início | JVM + manual |
 | YouTube busca/resultados/Minhas buscas | Início e Assistir (mesma lista) | JVM + manual |
 | Fila, favoritos ★, já assistidos, recentes | Assistir | JVM (fila/favoritos) + manual |

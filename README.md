@@ -16,9 +16,19 @@ Chromecast. Java puro, sem dependências e sem Gradle.
 
 ## Recursos
 
-- **Identificação automática**: procura TV Samsung e Chromecast em
-  paralelo; um só aparelho é selecionado sozinho, com os dois o
-  usuário escolhe onde assistir.
+- **Busca automática no Início** (v3.7.0): ao abrir a tela
+  inicial — e de tempos em tempos enquanto estiver nela — o
+  aplicativo procura sozinho os aparelhos conectados na rede:
+  varre a sub-rede Wi-Fi atrás da TV Samsung (porta 8001 +
+  `/api/v2/`, identificando modelo/nome) e descobre o
+  Chromecast via mDNS, mostrando "Buscando aparelhos na
+  rede..." e o que já achou, ao vivo. Um único botão discreto
+  **🔍 Buscar aparelhos** força a busca na hora (é também o
+  "tentar de novo" quando nada responde). Um só aparelho é
+  selecionado sozinho; com os dois, o usuário escolhe onde
+  assistir. Se o IP da TV/Chromecast conhecido mudar, o
+  cadastro acompanha sem perder o pareamento. Dá para
+  desligar a busca automática nas configurações avançadas.
 - **Contexto do aparelho**: com a TV selecionada, Netflix/HBO
   Max/Prime Video/YouTube abrem na TV; com o Chromecast, abrem no
   aplicativo do celular para transmitir (Cast).
