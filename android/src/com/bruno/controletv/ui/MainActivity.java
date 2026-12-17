@@ -37,6 +37,9 @@ import com.bruno.controletv.domain.Cinema;
 import com.bruno.controletv.domain.DeviceContext;
 import com.bruno.controletv.domain.DeviceHome;
 import com.bruno.controletv.domain.ContextUi;
+import com.bruno.controletv.domain.UsageHistory;
+import com.bruno.controletv.domain.Routines;
+import com.bruno.controletv.data.RoutineScheduler;
 import com.bruno.controletv.domain.DeviceList;
 import com.bruno.controletv.domain.LaunchQueue;
 import com.bruno.controletv.domain.ReconnectPolicy;
@@ -666,6 +669,7 @@ public class MainActivity extends Activity {
         // v3.3: force-stop/revogação de alarme não mata
         // lembrete em silêncio — reagenda ao abrir.
         ReminderScheduler.rescheduleAll(this);
+        RoutineScheduler.rescheduleAll(this);
         if (getIntent() != null) {
             pendingCatalogTitle = getIntent().getStringExtra(
                     "open_catalog_title");
@@ -686,6 +690,30 @@ public class MainActivity extends Activity {
         // v3.1: atualização automática ao abrir (12h, silenciosa
         // se não houver nada ou se falhar).
         maybeAutoCheckUpdate();
+        // v3.12: rotina agendada (notificação Executar) e
+        // rotina ao abrir o app.
+        long routineId = getIntent() != null
+                ? getIntent().getLongExtra(
+                        RoutineScheduler.EXTRA_ROUTINE_ID, -1)
+                : -1;
+        boolean ranRoutine = false;
+        for (Routines.Routine routine : loadRoutines()) {
+            if (routine.id == routineId && routine.enabled) {
+                executeRoutine(routine, msg -> toast(msg));
+                ranRoutine = true;
+            }
+        }
+        if (!ranRoutine && !needsOnboarding) {
+            for (Routines.Routine routine : loadRoutines()) {
+                if (routine.onOpen && routine.enabled
+                        && routine.visibleIn(
+                                routineContext())) {
+                    executeRoutine(routine,
+                            msg -> toast(msg));
+                    break;
+                }
+            }
+        }
         // v3.3: toque na notificação de novidade abre o título.
         if (pendingCatalogTitle != null
                 && !pendingCatalogTitle.isEmpty()
@@ -11535,6 +11563,7 @@ public class MainActivity extends Activity {
                 prefs.edit().putString("profile_events",
                         Profile.encode(events)).apply();
             }
+            recordUsage(service, title, device);
         } catch (Throwable e) {
             Diag.logError("perfil", "registrar uso falhou", e);
         }
@@ -13116,6 +13145,587 @@ public class MainActivity extends Activity {
      * da TV, busca/rotas, TMDB, atualização, diagnóstico,
      * dados do perfil e detalhes do vigia).
      */
+    // ------------- Rotinas + Informação (v3.12.0) -------------
+    // Lugar canônico: Configurações → Automação e informação.
+    // Rotina de TV não aparece/executa no contexto Chromecast
+    // e vice-versa; trocar de aparelho é passo explícito.
+
+    private java.util.List<Routines.Routine> loadRoutines() {
+        return RoutineScheduler.load(this);
+    }
+
+    private void saveRoutines(
+            java.util.List<Routines.Routine> routines) {
+        RoutineScheduler.save(this, routines);
+        for (Routines.Routine routine : routines) {
+            if (routine.scheduleMinutes >= 0) {
+                RoutineScheduler.schedule(this, routine);
+            } else {
+                RoutineScheduler.cancel(this, routine.id);
+            }
+        }
+    }
+
+    private Routines.Context routineContext() {
+        ContextUi.Context ctx = uiContext();
+        return ctx == ContextUi.Context.CHROMECAST
+                ? Routines.Context.CHROMECAST
+                : ctx == ContextUi.Context.SAMSUNG
+                        ? Routines.Context.SAMSUNG
+                        : Routines.Context.ANY;
+    }
+
+    private LinearLayout routinesCard() {
+        LinearLayout card = card();
+        card.addView(sectionLabel("🤖 Automação — rotinas"));
+        card.addView(text("Sequências suas (ligar TV, abrir "
+                + "app/canal, volume, cinema, sleep…) por "
+                + "toque, voz pelo nome, horário ou ao abrir "
+                + "o app. Só aparecem as do aparelho "
+                + "selecionado.", 13, MUT, false));
+        java.util.List<Routines.Routine> routines =
+                loadRoutines();
+        int shown = 0;
+        for (Routines.Routine routine : routines) {
+            if (!routine.visibleIn(routineContext())) continue;
+            shown++;
+            card.addView(buttonRow(
+                    navBtn("▶ " + routine.describe(), () ->
+                            executeRoutine(routine,
+                                    msg -> toast(msg))),
+                    navBtn("Editar", () ->
+                            showRoutineEditor(routine.id))));
+        }
+        if (shown == 0) {
+            card.addView(text("Nenhuma rotina neste aparelho "
+                    + "ainda. Crie a primeira — ex.: \"modo "
+                    + "filme\": ligar TV, abrir Netflix, "
+                    + "volume +3.", 13, MUT, false));
+        }
+        card.addView(navBtn("➕ Nova rotina", () ->
+                showRoutineEditor(-1)));
+        return card;
+    }
+
+    /** Editor simples: nome, aparelho, passos em ordem. */
+    private void showRoutineEditor(long routineId) {
+        currentRenderer = () -> showRoutineEditor(routineId);
+        java.util.List<Routines.Routine> routines =
+                loadRoutines();
+        Routines.Routine editing = null;
+        for (Routines.Routine r : routines) {
+            if (r.id == routineId) editing = r;
+        }
+        final Routines.Routine routine = editing != null
+                ? editing
+                : new Routines.Routine(
+                        System.currentTimeMillis(), "");
+        if (editing == null) {
+            routine.context = routineContext();
+        }
+        LinearLayout root = column();
+        root.addView(screenHeader(editing == null
+                        ? "Nova rotina" : "Editar rotina",
+                "Passos executam em ordem; falha num passo "
+                        + "avisa e continua."));
+        root.addView(deviceChip());
+        LinearLayout card = card();
+        EditText nameInput = new EditText(this);
+        nameInput.setHint("Nome da rotina (ex.: modo filme)");
+        nameInput.setText(routine.name);
+        nameInput.setSingleLine(true);
+        card.addView(nameInput);
+        card.addView(navBtn("Aparelho: "
+                + (routine.context == Routines.Context.SAMSUNG
+                        ? "TV Samsung"
+                        : routine.context
+                                == Routines.Context.CHROMECAST
+                                ? "Chromecast" : "qualquer")
+                + " (tocar p/ trocar)", () -> {
+                    routine.name = nameInput.getText()
+                            .toString().trim();
+                    routine.context = routine.context
+                            == Routines.Context.SAMSUNG
+                            ? Routines.Context.CHROMECAST
+                            : routine.context
+                                    == Routines.Context
+                                            .CHROMECAST
+                                    ? Routines.Context.ANY
+                                    : Routines.Context.SAMSUNG;
+                    persistRoutineDraft(routines, routine);
+                    showRoutineEditor(routine.id);
+                }));
+        card.addView(sectionLabel("Passos (em ordem)"));
+        for (int i = 0; i < routine.steps.size(); i++) {
+            final int index = i;
+            Routines.Step step = routine.steps.get(i);
+            card.addView(buttonRow(
+                    navBtn((i + 1) + ". " + step.label(),
+                            () -> {}),
+                    navBtn("↑", () -> {
+                        if (index > 0) {
+                            java.util.Collections.swap(
+                                    routine.steps, index,
+                                    index - 1);
+                            routine.name = nameInput.getText()
+                                    .toString().trim();
+                            persistRoutineDraft(routines,
+                                    routine);
+                            showRoutineEditor(routine.id);
+                        }
+                    }),
+                    navBtn("✕", () -> {
+                        routine.steps.remove(index);
+                        routine.name = nameInput.getText()
+                                .toString().trim();
+                        persistRoutineDraft(routines, routine);
+                        showRoutineEditor(routine.id);
+                    })));
+        }
+        if (routine.steps.isEmpty()) {
+            card.addView(text("Nenhum passo ainda — adicione "
+                    + "abaixo.", 13, MUT, false));
+        }
+        card.addView(sectionLabel("Adicionar passo"));
+        String[][] options = {
+                {"Ligar TV", "WAKE_TV", ""},
+                {"Selecionar TV", "SELECT_TV", ""},
+                {"Selecionar Chromecast", "SELECT_CAST", ""},
+                {"Abrir Netflix", "OPEN_APP", "Netflix"},
+                {"Abrir Prime Video", "OPEN_APP",
+                        "Prime Video"},
+                {"Abrir HBO Max", "OPEN_APP", "HBO Max"},
+                {"Abrir YouTube", "OPEN_APP", "YouTube"},
+                {"TV Plus canal 2042", "TVPLUS_CHANNEL",
+                        "2042"},
+                {"HDMI 1", "HDMI", "1"},
+                {"HDMI 2", "HDMI", "2"},
+                {"Volume +3", "VOLUME_UP", "3"},
+                {"Volume −3", "VOLUME_DOWN", "3"},
+                {"Modo cinema", "CINEMA", ""},
+                {"Sleep 30 min", "SLEEP", "30"},
+                {"Fechar outros apps", "CLOSE_OTHERS", ""},
+                {"Play", "PLAY", ""},
+                {"Pausar", "PAUSE", ""},
+        };
+        Button[] addBtns = new Button[options.length];
+        for (int i = 0; i < options.length; i++) {
+            final String[] option = options[i];
+            addBtns[i] = navBtn("➕ " + option[0], () -> {
+                if (routine.steps.size()
+                        >= Routines.MAX_STEPS) {
+                    toast("Máximo de " + Routines.MAX_STEPS
+                            + " passos.");
+                    return;
+                }
+                routine.steps.add(new Routines.Step(
+                        Routines.StepType.valueOf(option[1]),
+                        option[2]));
+                routine.name = nameInput.getText()
+                        .toString().trim();
+                persistRoutineDraft(routines, routine);
+                showRoutineEditor(routine.id);
+            });
+        }
+        card.addView(buttonGrid(2, addBtns));
+        card.addView(sectionLabel("Quando executar"));
+        card.addView(buttonRow(
+                navBtn(routine.scheduleMinutes >= 0
+                                ? "⏰ " + String.format(
+                                        "%02d:%02d",
+                                        routine.scheduleMinutes
+                                                / 60,
+                                        routine.scheduleMinutes
+                                                % 60)
+                                        + " "
+                                        + Routines.daysLabel(
+                                                routine.daysMask)
+                                : "⏰ Agendar horário",
+                        () -> {
+                            int hour = routine
+                                    .scheduleMinutes >= 0
+                                    ? routine.scheduleMinutes / 60
+                                    : 20;
+                            int minute = routine
+                                    .scheduleMinutes >= 0
+                                    ? routine.scheduleMinutes % 60
+                                    : 0;
+                            new TimePickerDialog(this,
+                                    (view, h, m) -> {
+                                        routine.scheduleMinutes =
+                                                h * 60 + m;
+                                        routine.name =
+                                                nameInput.getText()
+                                                        .toString()
+                                                        .trim();
+                                        persistRoutineDraft(
+                                                routines,
+                                                routine);
+                                        showRoutineEditor(
+                                                routine.id);
+                                    }, hour, minute, true)
+                                    .show();
+                        }),
+                navBtn("Dias: " + Routines.daysLabel(
+                                routine.daysMask),
+                        () -> {
+                            routine.daysMask =
+                                    routine.daysMask == 0 ? 31
+                                    : routine.daysMask == 31
+                                            ? 96
+                                    : routine.daysMask == 96
+                                            ? 127 : 0;
+                            routine.name = nameInput.getText()
+                                    .toString().trim();
+                            persistRoutineDraft(routines,
+                                    routine);
+                            showRoutineEditor(routine.id);
+                        })));
+        card.addView(buttonRow(
+                navBtn(routine.onOpen
+                                ? "Ao abrir o app: ligado"
+                                : "Ao abrir o app: desligado",
+                        () -> {
+                            routine.onOpen = !routine.onOpen;
+                            routine.name = nameInput.getText()
+                                    .toString().trim();
+                            persistRoutineDraft(routines,
+                                    routine);
+                            showRoutineEditor(routine.id);
+                        }),
+                navBtn(routine.scheduleMinutes >= 0
+                                ? "Remover agendamento"
+                                : "Sem agendamento",
+                        () -> {
+                            routine.scheduleMinutes = -1;
+                            routine.name = nameInput.getText()
+                                    .toString().trim();
+                            persistRoutineDraft(routines,
+                                    routine);
+                            showRoutineEditor(routine.id);
+                        })));
+        card.addView(navBtn("💾 Salvar rotina", () -> {
+            routine.name = nameInput.getText().toString()
+                    .trim();
+            if (!routine.valid()) {
+                toast("Dê um nome e pelo menos um passo "
+                        + "válido (passo de TV não entra em "
+                        + "rotina de Chromecast).");
+                return;
+            }
+            persistRoutineDraft(routines, routine);
+            toast("Rotina \"" + routine.name + "\" salva ✓ "
+                    + "Fale o nome dela no microfone p/ "
+                    + "executar.");
+            showSettingsScreen();
+        }));
+        if (editing != null) {
+            card.addView(navBtn("🗑️ Apagar rotina", () -> {
+                routines.removeIf(r -> r.id == routine.id);
+                RoutineScheduler.cancel(this, routine.id);
+                saveRoutines(routines);
+                showSettingsScreen();
+            }));
+        }
+        card.addView(navBtn("← Voltar", this::showSettingsScreen));
+        root.addView(card);
+        setScreen(scrollOf(root), "configuracoes",
+                "configuracoes:rotina");
+    }
+
+    private void persistRoutineDraft(
+            java.util.List<Routines.Routine> routines,
+            Routines.Routine routine) {
+        boolean found = false;
+        for (int i = 0; i < routines.size(); i++) {
+            if (routines.get(i).id == routine.id) {
+                routines.set(i, routine);
+                found = true;
+            }
+        }
+        if (!found) routines.add(routine);
+        // Rascunho inválido (sem nome/passo) fica só na tela.
+        java.util.List<Routines.Routine> valid =
+                new ArrayList<>();
+        for (Routines.Routine r : routines) {
+            if (r.valid()) valid.add(r);
+        }
+        saveRoutines(valid);
+    }
+
+    /**
+     * Executa a rotina em ordem (thread própria, passos com
+     * pausa curta). Falha num passo: avisa no diagnóstico e
+     * continua; resumo honesto no fim.
+     */
+    private void executeRoutine(Routines.Routine routine,
+                                java.util.function.Consumer<String>
+                                        notify) {
+        if (routine == null) return;
+        if (!routine.visibleIn(routineContext())) {
+            notify.accept("Rotina \"" + routine.name
+                    + "\" é de outro aparelho — selecione "
+                    + "ele primeiro.");
+            Diag.log("rotina", routine.name
+                    + " recusada: contexto errado");
+            return;
+        }
+        Diag.log("rotina", "executando \"" + routine.name
+                + "\" (" + routine.steps.size() + " passos)");
+        notify.accept("▶ Rotina \"" + routine.name + "\"…");
+        StatusSink sink = (msg, color) -> notify.accept(msg);
+        new Thread(() -> {
+            int ok = 0;
+            int failed = 0;
+            for (Routines.Step step : routine.steps) {
+                try {
+                    boolean done = executeRoutineStep(step,
+                            sink);
+                    if (done) ok++; else failed++;
+                    Diag.log("rotina", "passo "
+                            + step.label() + " ok=" + done);
+                } catch (Throwable e) {
+                    failed++;
+                    Diag.logError("rotina", "passo "
+                            + step.label() + " falhou", e);
+                }
+                sleepQuiet(900);
+            }
+            final String summary = "Rotina \"" + routine.name
+                    + "\": " + ok + " passo(s) ok"
+                    + (failed > 0
+                            ? ", " + failed + " falhou(aram) "
+                                    + "— veja o diagnóstico"
+                            : " ✓");
+            Diag.log("rotina", summary);
+            postUi(() -> notify.accept(summary));
+        }, "routine").start();
+    }
+
+    private boolean executeRoutineStep(Routines.Step step,
+                                       StatusSink sink) {
+        switch (step.type) {
+            case WAKE_TV:
+                postUi(this::wakeTv);
+                return tvIp != null || tvMac != null;
+            case SELECT_TV: {
+                DeviceList.Entry tv = DeviceList.firstOfKind(
+                        deviceRegistry,
+                        DeviceList.Kind.SAMSUNG);
+                if (tv == null) return false;
+                postUi(() -> selectDevice(tv.id, true));
+                return true;
+            }
+            case SELECT_CAST: {
+                DeviceList.Entry cast = DeviceList.firstOfKind(
+                        deviceRegistry,
+                        DeviceList.Kind.CHROMECAST);
+                if (cast == null) return false;
+                postUi(() -> selectDevice(cast.id, true));
+                return true;
+            }
+            case OPEN_APP: {
+                ContentSearch.Service service =
+                        ContentSearch.byName(step.param);
+                if ("YouTube".equalsIgnoreCase(step.param)) {
+                    postUi(() -> {
+                        if (castSelected && castIp != null) {
+                            castAction("YouTube aberto no "
+                                    + "Chromecast", sink,
+                                    c -> c.launchApp(
+                                            CastProtocol
+                                                    .APP_YOUTUBE));
+                        } else {
+                            launchTvApp("YouTube",
+                                    TvApps.YOUTUBE_ID, sink);
+                        }
+                    });
+                    return true;
+                }
+                if (service == null) return false;
+                postUi(() -> executeContentSearch("",
+                        service.name, currentContext(), sink));
+                return true;
+            }
+            case TVPLUS_CHANNEL:
+                postUi(() -> openTvPlusChannel(
+                        step.number(0), sink));
+                return tvIp != null;
+            case HDMI:
+                postUi(() -> {
+                    sendKey("KEY_SOURCE");
+                    ui.postDelayed(() -> {
+                        for (int i = 1; i < step.number(1);
+                                i++) {
+                            sendKey("KEY_DOWN");
+                        }
+                        sendKey("KEY_ENTER");
+                    }, 1200);
+                });
+                return true;
+            case VOLUME_UP:
+            case VOLUME_DOWN: {
+                int steps = step.number(1);
+                postUi(() -> {
+                    if (castSelected && castIp != null) {
+                        castVolumeStep(step.type
+                                == Routines.StepType.VOLUME_UP
+                                ? steps : -steps, sink);
+                    } else {
+                        for (int i = 0; i < steps; i++) {
+                            sendKey(step.type
+                                    == Routines.StepType
+                                            .VOLUME_UP
+                                    ? "KEY_VOLUP"
+                                    : "KEY_VOLDOWN");
+                        }
+                    }
+                });
+                return true;
+            }
+            case CINEMA:
+                postUi(() -> startCinema(null, sink));
+                return true;
+            case SLEEP:
+                postUi(() -> startSleep(step.number(30),
+                        sink));
+                return true;
+            case CLOSE_OTHERS:
+                postUi(this::confirmCloseOthers);
+                return true;
+            case PLAY:
+                postUi(() -> {
+                    if (castSelected && castIp != null) {
+                        castAction("Continuando", sink,
+                                c -> c.play());
+                    } else {
+                        sendKey("KEY_PLAY");
+                    }
+                });
+                return true;
+            case PAUSE:
+                postUi(() -> {
+                    if (castSelected && castIp != null) {
+                        castAction("Pausado", sink,
+                                c -> c.pause());
+                    } else {
+                        sendKey("KEY_PAUSE");
+                    }
+                });
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /** Painel do aparelho + histórico/estatísticas locais. */
+    private LinearLayout infoCard() {
+        LinearLayout card = card();
+        card.addView(sectionLabel("ℹ️ Informação — aparelho "
+                + "e uso (só neste celular)"));
+        ContextUi.Context ctx = uiContext();
+        StringBuilder panel = new StringBuilder();
+        if (ctx == ContextUi.Context.SAMSUNG) {
+            panel.append(selectedTvName())
+                    .append(wsPaired
+                            ? " · conectada/pareada ✓"
+                            : tvUnreachable
+                                    ? " · não respondeu "
+                                            + "(desligada?)"
+                                    : " · sem conexão agora");
+            if (tvDetection != null
+                    && tvDetection.hasApp()) {
+                panel.append("\nAberto agora: ")
+                        .append(tvDetection.appName);
+            }
+            panel.append("\nRede: ")
+                    .append(Format.maskIp(tvIp))
+                    .append(" · volume: a TV não informa "
+                            + "pela rede local");
+        } else if (ctx == ContextUi.Context.CHROMECAST) {
+            boolean connected = castClient != null
+                    && castClient.isConnected();
+            panel.append(castName != null ? castName
+                            : "Chromecast")
+                    .append(connected ? " · conectado ✓"
+                            : " · sem conexão agora");
+            if (connected
+                    && castClient.receiverStatus() != null) {
+                panel.append("\n")
+                        .append(castClient.receiverStatus()
+                                .describe());
+            }
+            int volume = castClient != null
+                    ? castClient.volumePercent() : -1;
+            panel.append("\nRede: ")
+                    .append(Format.maskIp(castIp))
+                    .append(" · volume: ")
+                    .append(volume >= 0 ? volume + "%"
+                            : "não informado");
+        } else {
+            panel.append("Nenhum aparelho selecionado.");
+        }
+        card.addView(text(panel.toString(), 14, TXT, false));
+        java.util.List<UsageHistory.Entry> history =
+                UsageHistory.decode(prefs.getString(
+                        UsageHistory.KEY_HISTORY, ""));
+        card.addView(text(UsageHistory.statsText(history),
+                13, MUT, false));
+        int shown = 0;
+        for (UsageHistory.Entry entry : history) {
+            if (shown++ >= 8) break;
+            card.addView(text("• " + entry.label(), 13, TXT,
+                    false));
+        }
+        boolean paused = prefs.getBoolean(
+                UsageHistory.KEY_PAUSED, false);
+        card.addView(buttonRow(
+                navBtn(paused
+                                ? "Histórico: pausado"
+                                : "Histórico: registrando",
+                        () -> {
+                            prefs.edit().putBoolean(
+                                    UsageHistory.KEY_PAUSED,
+                                    !paused).apply();
+                            showSettingsScreen();
+                        }),
+                navBtn("Apagar histórico", () -> {
+                    prefs.edit().remove(
+                            UsageHistory.KEY_HISTORY).apply();
+                    toast("Histórico apagado ✓");
+                    showSettingsScreen();
+                })));
+        card.addView(navBtn("👤 Perfil e relatórios "
+                + "(gostos)", this::showProfileScreen));
+        return card;
+    }
+
+    /** Registra abertura no histórico local (se não pausado). */
+    private void recordUsage(String app, String title,
+                             String device) {
+        try {
+            boolean paused = prefs.getBoolean(
+                    UsageHistory.KEY_PAUSED, false);
+            java.util.List<UsageHistory.Entry> history =
+                    UsageHistory.add(UsageHistory.decode(
+                            prefs.getString(
+                                    UsageHistory.KEY_HISTORY,
+                                    "")),
+                            new UsageHistory.Entry(
+                                    System.currentTimeMillis(),
+                                    device, app, title),
+                            paused);
+            if (!paused) {
+                prefs.edit().putString(
+                        UsageHistory.KEY_HISTORY,
+                        UsageHistory.encode(history)).apply();
+            }
+        } catch (Throwable e) {
+            Diag.logError("historico", "registrar falhou", e);
+        }
+    }
+
+
     private void showSettingsScreen() {
         currentRenderer = this::showSettingsScreen;
         onSettingsScreen = true;
@@ -13136,6 +13746,8 @@ public class MainActivity extends Activity {
         }
         root.addView(themeCard());
         root.addView(profileCard());
+        root.addView(routinesCard());
+        root.addView(infoCard());
         LinearLayout reminders = card();
         reminders.addView(sectionLabel("Lembretes"));
         reminders.addView(text("Avise na hora do jogo, do filme "
@@ -13808,6 +14420,13 @@ public class MainActivity extends Activity {
 
     /** Mostra o que ouviu, o comando entendido e executa. */
     private void handleVoiceText(String heard, StatusSink sink) {
+        Routines.Routine spoken = Routines.bySpokenName(
+                loadRoutines(), heard);
+        if (spoken != null) {
+            executeRoutine(spoken,
+                    msg -> sink.show(msg, OK));
+            return;
+        }
         try {
             VoiceCommands.Command cmd = VoiceCommands.parse(heard);
             // v2.0: voz pelo contexto — Samsung selecionada executa
@@ -14582,7 +15201,8 @@ public class MainActivity extends Activity {
             listCard.addView(row);
         }
         root.addView(listCard);
-        setScreen(scrollOf(root), "assistir", "assistir:lembretes");
+        setScreen(scrollOf(root), "configuracoes",
+                "configuracoes:lembretes");
         Diag.log("lembrete", "Bruno abriu a tela de lembretes ("
                 + reminders.size() + " salvos)");
     }

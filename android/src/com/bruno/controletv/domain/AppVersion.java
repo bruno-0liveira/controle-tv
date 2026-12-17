@@ -34,8 +34,8 @@ import java.util.regex.Pattern;
 public final class AppVersion {
     private AppVersion() {}
 
-    public static final String VERSION_NAME = "3.11.0";
-    public static final int VERSION_CODE = 33;
+    public static final String VERSION_NAME = "3.12.0";
+    public static final int VERSION_CODE = 34;
     /** Data da entrega desta versão (AAAA-MM-DD). */
     public static final String BUILD_DATE = "2026-12-16";
 
@@ -62,6 +62,16 @@ public final class AppVersion {
     private static final List<Entry> CHANGELOG = new ArrayList<>();
     static {
         // Mais nova primeiro. Datas = dia da entrega ao Bruno.
+        CHANGELOG.add(new Entry("3.12.0", 34, "2026-12-16",
+                "Automação + Informação: rotinas suas "
+                + "(ligar TV, abrir app/canal TV Plus/HDMI, "
+                + "volume, cinema, sleep, fechar outros) "
+                + "por toque, voz pelo nome, horário/dia "
+                + "com notificação Executar ou ao abrir o "
+                + "app — em Configurações, respeitando TV/"
+                + "Chromecast. Painel do aparelho, histórico "
+                + "local com pausar/apagar e estatísticas "
+                + "por app/aparelho, tudo só no celular."));
         CHANGELOG.add(new Entry("3.11.0", 33, "2026-12-16",
                 "Reorganização profissional em 4 abas: "
                 + "Início virou controle remoto essencial "

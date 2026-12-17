@@ -6,6 +6,8 @@ import com.bruno.controletv.domain.DeviceSummary;
 import com.bruno.controletv.domain.Format;
 import com.bruno.controletv.domain.Cinema;
 import com.bruno.controletv.domain.ContextUi;
+import com.bruno.controletv.domain.UsageHistory;
+import com.bruno.controletv.domain.Routines;
 import com.bruno.controletv.catalog.ContinueWatching;
 import com.bruno.controletv.profile.ProfileNews;
 import com.bruno.controletv.ui.LayoutGrid;
@@ -1265,9 +1267,9 @@ public class TestMain {
 
 
         // --- v2.1 versionamento (pedido do Bruno: controle maior)
-        check(AppVersion.VERSION_NAME.equals("3.11.0")
-                && AppVersion.VERSION_CODE == 33
-                && AppVersion.label().contains("3.11.0"),
+        check(AppVersion.VERSION_NAME.equals("3.12.0")
+                && AppVersion.VERSION_CODE == 34
+                && AppVersion.label().contains("3.12.0"),
                 "versao v2.1: nome semantico + codigo");
         check(AppVersion.compare("2.1.0", "2.0") > 0
                 && AppVersion.compare("2.0", "2.0.0") == 0
@@ -1277,8 +1279,8 @@ public class TestMain {
                 "versao v2.1: comparacao semantica");
         java.util.List<AppVersion.Entry> changelog =
                 AppVersion.changelog();
-        boolean changelogOk = changelog.size() == 33
-                && changelog.get(0).versionName.equals("3.11.0")
+        boolean changelogOk = changelog.size() == 34
+                && changelog.get(0).versionName.equals("3.12.0")
                 && changelog.get(changelog.size() - 1).versionName
                         .equals("1.0");
         for (int i = 1; i < changelog.size(); i++) {
@@ -1290,10 +1292,10 @@ public class TestMain {
         check(changelogOk
                 && AppVersion.changelogText().contains("v1.0")
                 && AppVersion.shareText("TV Samsung: teste")
-                        .contains("3.11.0"),
+                        .contains("3.12.0"),
                 "versao v2.1: historico completo e ordenado");
         UpdateManifest legacyManifest = UpdateManifest.parse(
-                "{\"versionName\":\"3.11.1\",\"versionCode\":34,"
+                "{\"versionName\":\"3.12.1\",\"versionCode\":35,"
                 + "\"apkUrl\":\"https://exemplo.com/app.apk\","
                 + "\"sha256\":\"" + "b".repeat(64) + "\","
                 + "\"notes\":\"novidades\"}");
@@ -2381,7 +2383,7 @@ public class TestMain {
                 && Settings.showCastControls(true, true)
                 && !Settings.showCastControls(true, false),
                 "v3.0 controles pelo contexto do aparelho");
-        check(AppVersion.changelog().get(15).versionCode == 18,
+        check(AppVersion.changelog().get(16).versionCode == 18,
                 "v3.0 historico preservado");
 
 
@@ -4088,6 +4090,95 @@ public class TestMain {
         check(OrganizeTv.guideFor(rmQueue.next())
                         .contains("armazenamento"),
                 "organizar: guia pelo armazenamento (BU8000)");
+
+        // --- v3.12.0 rotinas/historico ---
+        Routines.Routine routine = new Routines.Routine(7,
+                "modo filme");
+        routine.context = Routines.Context.SAMSUNG;
+        routine.steps.add(new Routines.Step(
+                Routines.StepType.WAKE_TV, ""));
+        routine.steps.add(new Routines.Step(
+                Routines.StepType.OPEN_APP, "Netflix"));
+        routine.steps.add(new Routines.Step(
+                Routines.StepType.VOLUME_UP, "3"));
+        check(routine.valid(), "rotina valida");
+        check(!routine.visibleIn(Routines.Context.CHROMECAST),
+                "rotina TV nao aparece no Cast");
+        check(routine.visibleIn(Routines.Context.SAMSUNG),
+                "rotina TV aparece na TV");
+        Routines.Routine bad = new Routines.Routine(8, "x");
+        bad.context = Routines.Context.CHROMECAST;
+        bad.steps.add(new Routines.Step(
+                Routines.StepType.TVPLUS_CHANNEL, "2042"));
+        check(!bad.valid(), "passo TV invalido em rotina Cast");
+        check(!new Routines.Routine(9, "").valid(),
+                "rotina sem nome/passo invalida");
+        routine.scheduleMinutes = 20 * 60;
+        routine.daysMask = 31;
+        java.util.List<Routines.Routine> round =
+                Routines.decode(Routines.encode(
+                        java.util.List.of(routine)));
+        check(round.size() == 1
+                && round.get(0).steps.size() == 3
+                && round.get(0).steps.get(1).param
+                        .equals("Netflix")
+                && round.get(0).scheduleMinutes == 1200,
+                "rotina encode/decode mantem ordem/passos");
+        check(Routines.bySpokenName(round, "Modo Filme")
+                != null, "voz acha rotina pelo nome");
+        check(Routines.bySpokenName(round, "outra") == null,
+                "voz ignora nome diferente");
+        java.util.Calendar cal = java.util.Calendar
+                .getInstance();
+        cal.set(2026, 11, 16, 19, 0, 0);
+        cal.set(java.util.Calendar.MILLISECOND, 0);
+        long nextTrig = Routines.nextTriggerMs(
+                cal.getTimeInMillis(), 20 * 60, 31);
+        java.util.Calendar nextCal = java.util.Calendar
+                .getInstance();
+        nextCal.setTimeInMillis(nextTrig);
+        check(nextCal.get(java.util.Calendar.HOUR_OF_DAY)
+                == 20 && nextCal.get(
+                        java.util.Calendar.DAY_OF_MONTH)
+                        == 16,
+                "proximo disparo hoje 20h seg-sex");
+        cal.set(2026, 11, 18, 21, 0, 0);
+        nextTrig = Routines.nextTriggerMs(cal.getTimeInMillis(),
+                20 * 60, 31);
+        nextCal.setTimeInMillis(nextTrig);
+        check(nextCal.get(java.util.Calendar.DAY_OF_WEEK)
+                == java.util.Calendar.MONDAY,
+                "seg-sex pula fim de semana");
+        check(Routines.nextTriggerMs(0, -1, 0) == -1,
+                "sem agendamento sem disparo");
+        check(Routines.daysLabel(31).equals("seg–sex"),
+                "rotulo dias");
+        java.util.List<UsageHistory.Entry> history =
+                UsageHistory.add(java.util.List.of(),
+                        new UsageHistory.Entry(1000, "tv",
+                                "Netflix", "Filme A"), false);
+        history = UsageHistory.add(history,
+                new UsageHistory.Entry(2000, "tv",
+                        "Netflix", "Filme B"), false);
+        history = UsageHistory.add(history,
+                new UsageHistory.Entry(3000, "chromecast",
+                        "YouTube", "Video"), false);
+        check(history.size() == 3
+                && UsageHistory.countByApp(history)
+                        .get("Netflix") == 2
+                && UsageHistory.countByDevice(history)
+                        .get("tv") == 2,
+                "historico estatisticas por app/aparelho");
+        check(UsageHistory.add(history,
+                new UsageHistory.Entry(4000, "tv", "HBO Max",
+                        "X"), true).size() == 3,
+                "historico pausado nao registra");
+        check(UsageHistory.decode(UsageHistory.encode(
+                history)).size() == 3,
+                "historico encode/decode");
+        check(UsageHistory.statsText(history)
+                .contains("Netflix (2x)"),
+                "texto estatisticas");
 
         System.out.println("TODOS OS " + checks + " TESTES PASSARAM");
     }

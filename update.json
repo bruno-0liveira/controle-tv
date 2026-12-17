@@ -1,8 +1,8 @@
 {
-  "versionCode": 33,
-  "versionName": "3.11.0",
-  "apkUrl": "https://github.com/bruno-0liveira/controle-tv/releases/download/v3.11.0/controle-tv-bruno.apk",
-  "sha256": "4252df53bccb882c63728c21a4d54bd5a3ea5ae218155eef1478fda913863327",
-  "sizeBytes": 373318,
-  "notes": "Nova organização em 4 abas: Início virou controle remoto essencial, Catálogo com Samsung TV Plus bem visível, Touch com touchpad/mouse e progresso, Configurações com aparelhos e perfil. Interface por contexto: TV selecionada só mostra funções da TV, Chromecast só as dele. Modo Mouse no touchpad para mover o ponteiro na TV (modo Setas continua). Instala por cima, sem perder dados."
+  "versionCode": 34,
+  "versionName": "3.12.0",
+  "apkUrl": "https://github.com/bruno-0liveira/controle-tv/releases/download/v3.12.0/controle-tv-bruno.apk",
+  "sha256": "5b230ca4dd618028d3c5fcdcb16effad8214696ff1b14bda52673b1e8fa70302",
+  "sizeBytes": 389702,
+  "notes": "Automação + Informação: rotinas suas (ligar TV, abrir app/canal TV Plus/HDMI, volume, cinema, sleep, fechar outros) por toque, voz pelo nome, horário/dia com notificação Executar ou ao abrir o app, em Configurações. Painel do aparelho, histórico local com pausar/apagar e estatísticas por app/aparelho. Instala por cima, sem perder dados."
 }

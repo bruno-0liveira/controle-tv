@@ -1,9 +1,27 @@
-# Arquitetura — CastControl (v3.11.0)
+# Arquitetura — CastControl (v3.12.0)
 
 App Android nativo em **Java puro, sem dependências e sem Gradle**
 (`android/build.sh`: aapt2 + javac + d8 + zipalign + apksigner).
 UI em Views programáticas (sem XML de layout), textos em pt-BR,
 código e nomes em inglês. Pacote base: `com.bruno.controletv`.
+
+## Novidades v3.12.0 — Automação + Informação
+
+- `domain/Routines` (pura): rotina nomeada c/ contexto,
+  passos ordenados validados (passo de TV inválido em
+  rotina Cast), encode/decode, próximo disparo por
+  horário/dias, busca por nome falado. Editor/execução em
+  Configurações (lugar canônico único); execução em
+  thread, falha num passo avisa e continua, resumo
+  honesto. `data/RoutineScheduler`: AlarmManager +
+  notificação com **Executar** (abre o app e roda;
+  reagenda próximo dia/semana, boot reagenda). Voz pelo
+  nome da rotina; rotina ao abrir opcional.
+- `domain/UsageHistory` (pura): histórico local (teto
+  200, pausar/apagar) + estatísticas por app/aparelho,
+  alimentado pelo mesmo registro do perfil (sem duplicar
+  relatório). Painel do aparelho sem inventar volume/
+  entrada; IP mascarado.
 
 ## Novidades v3.11.0 — 4 abas, contexto estrito, mouse
 

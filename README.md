@@ -77,6 +77,22 @@ Chromecast. Java puro, sem dependências e sem Gradle.
   atualização, Smart Hub automático, atalhos,
   recomendações/anúncios, imagem, energia e cache na tela
   da TV — configuração da TV não é alterável por comando.
+- **Automação + Informação** (v3.12.0, em
+  **Configurações**): rotinas nomeadas suas (ligar TV por
+  Wake-on-LAN, selecionar aparelho, abrir app/canal TV
+  Plus/HDMI, volume por passos, modo cinema, sleep,
+  fechar outros apps, play/pausa) executadas por toque,
+  voz pelo nome da rotina, horário/dia (notificação com
+  botão **Executar** — o Android não garante rodar em
+  segundo plano sem abrir o app) ou ao abrir o app;
+  editor simples (nome, aparelho, passos em ordem,
+  adicionar/remover/reordenar); rotina de TV não aparece
+  no contexto Chromecast e vice-versa. Painel do aparelho
+  selecionado (conectado, app/entrada quando detectável,
+  volume quando informado — sem inventar, IP mascarado),
+  histórico local do que foi aberto pelo app (pausar/
+  apagar) e estatísticas por app/aparelho ligadas ao
+  perfil. Tudo só neste celular.
 - **4 abas profissionais** (v3.11.0): **Início** = controle
   remoto essencial (power/volume/canal/D-pad/play, sem
   catálogo); **Catálogo** = busca, Samsung TV Plus bem

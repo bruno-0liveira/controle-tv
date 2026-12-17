@@ -4,6 +4,25 @@ Registro das versões até a v3.5.1, quando o aplicativo se chamava **Controle T
 
 ---
 
+## v3.12.0 — Automação + Informação
+
+- **Rotinas** (Configurações, lugar canônico único):
+  nome + aparelho + passos em ordem (ligar TV WoL,
+  selecionar aparelho, abrir app/canal TV Plus/HDMI,
+  volume por passos, cinema, sleep, fechar outros,
+  play/pausa); editor adicionar/remover/reordenar;
+  executar por toque, voz pelo nome, horário/dia
+  (AlarmManager + notificação Executar, reagenda) ou ao
+  abrir o app. Contexto respeitado; falha num passo
+  avisa e continua, resumo honesto no diagnóstico.
+- **Informação**: painel do aparelho (conectado, app
+  atual quando detectável, volume quando informado, IP
+  mascarado), histórico local com pausar/apagar,
+  estatísticas por app/aparelho ligadas ao perfil.
+  Tudo local.
+- 557 testes JVM (16 novos). `update.json` v3.12.0 na
+  main; falta a Release manual v3.12.0 com o APK.
+
 ## v3.11.0 — 4 abas profissionais, contexto estrito, mouse
 
 - **Abas**: Início = controle remoto essencial (sem
